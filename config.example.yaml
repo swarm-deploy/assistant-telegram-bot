@@ -1,0 +1,31 @@
+telegram:
+  tokenPath: /run/secrets/telegram-bot-token
+  apiBaseUrl: https://api.telegram.org
+  allowedChatIds:
+    - -1001234567890
+  pollTimeout: 30s
+
+swarmDeploy:
+  baseUrl: http://swarm-deploy:8080
+  requestTimeout: 35s
+  # Optional when swarm-deploy uses built-in HTTP Basic authentication.
+  # basicAuth:
+  #   username: telegram-bot
+  #   passwordPath: /run/secrets/swarm-deploy-password
+
+assistant:
+  readOnly: true
+  maxWait: 5m
+
+storage:
+  path: /var/lib/assistant-telegram-bot/bot.db
+
+log:
+  level: info
+  format: json
+
+tracing:
+  enabled: false
+  serviceName: assistant-telegram-bot
+  endpoint: otel-collector:4317
+  insecure: true

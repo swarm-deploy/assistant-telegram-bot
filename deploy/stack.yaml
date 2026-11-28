@@ -1,0 +1,45 @@
+version: "3.9"
+
+services:
+  assistant-telegram-bot:
+    image: ghcr.io/swarm-deploy/assistant-telegram-bot:latest
+    command: ["-config", "/etc/assistant-telegram-bot/config.yaml"]
+    configs:
+      - source: assistant-telegram-bot
+        target: /etc/assistant-telegram-bot/config.yaml
+        mode: 0444
+    secrets:
+      - source: telegram-bot-token
+        target: telegram-bot-token
+        mode: 0400
+    volumes:
+      - assistant-telegram-bot-data:/var/lib/assistant-telegram-bot
+    networks:
+      - assistant-backplane
+      - telegram-egress
+    deploy:
+      replicas: 1
+      update_config:
+        order: stop-first
+      restart_policy:
+        condition: on-failure
+      placement:
+        constraints:
+          - node.labels.assistant-telegram-bot.data == true
+
+configs:
+  assistant-telegram-bot:
+    file: ../config.yaml
+
+secrets:
+  telegram-bot-token:
+    external: true
+
+volumes:
+  assistant-telegram-bot-data: {}
+
+networks:
+  assistant-backplane:
+    external: true
+  telegram-egress:
+    driver: overlay

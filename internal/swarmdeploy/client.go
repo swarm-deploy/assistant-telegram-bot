@@ -1,0 +1,243 @@
+package swarmdeploy
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+)
+
+const (
+	assistantChatPath = "/api/v1/assistant/chat"
+	waitTimeoutMS     = 30_000
+	retryDelay        = time.Second
+	maxErrorBodyBytes = 64 * 1024
+	tracerName        = "github.com/swarm-deploy/assistant-telegram-bot/internal/swarmdeploy"
+)
+
+// Client calls the swarm-deploy Assistant API.
+type Client struct {
+	endpoint string
+	http     *http.Client
+	maxWait  time.Duration
+	username string
+	password string
+	tracer   trace.Tracer
+}
+
+// Input starts or continues one assistant conversation.
+type Input struct {
+	ConversationID string
+	Message        string
+	ReadOnly       bool
+}
+
+// Response is the terminal assistant result consumed by Telegram.
+type Response struct {
+	Status         string     `json:"status"`
+	RequestID      string     `json:"request_id"`
+	ConversationID string     `json:"conversation_id"`
+	Answer         string     `json:"answer"`
+	ErrorMessage   string     `json:"error_message"`
+	PollAfterMS    int        `json:"poll_after_ms"`
+	Activity       []string   `json:"activity"`
+	Selection      *Selection `json:"selection"`
+	Artifacts      []Artifact `json:"artifacts"`
+}
+
+// Selection contains structured assistant reply options.
+type Selection struct {
+	Options []SelectionOption `json:"options"`
+}
+
+// SelectionOption is one value that may be sent as the next message.
+type SelectionOption struct {
+	Label       string `json:"label"`
+	Description string `json:"description"`
+	Value       string `json:"value"`
+}
+
+// Artifact is a durable output produced by an assistant operation.
+type Artifact struct {
+	Type  string `json:"type"`
+	Label string `json:"label"`
+	URL   string `json:"url"`
+}
+
+type chatRequest struct {
+	ConversationID string `json:"conversation_id,omitempty"`
+	RequestID      string `json:"request_id"`
+	Message        string `json:"message,omitempty"`
+	ReadOnly       bool   `json:"read_only"`
+	WaitTimeoutMS  int    `json:"wait_timeout_ms"`
+}
+
+// NewClient constructs an Assistant API client.
+func NewClient(baseURL string, httpClient *http.Client, maxWait time.Duration, username, password string) *Client {
+	return &Client{
+		endpoint: strings.TrimRight(baseURL, "/") + assistantChatPath,
+		http:     httpClient,
+		maxWait:  maxWait,
+		username: username,
+		password: password,
+		tracer:   otel.Tracer(tracerName),
+	}
+}
+
+// Chat sends a message and polls until swarm-deploy returns a terminal response.
+func (c *Client) Chat(ctx context.Context, input Input) (Response, error) {
+	ctx, span := c.tracer.Start(ctx, "Assistant.Chat", trace.WithAttributes(
+		attribute.Bool("assistant.read_only", input.ReadOnly),
+	))
+	defer span.End()
+	if input.ConversationID != "" {
+		span.SetAttributes(attribute.String("gen_ai.conversation.id", input.ConversationID))
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, c.maxWait)
+	defer cancel()
+	requestID, err := randomID()
+	if err != nil {
+		return Response{}, record(span, fmt.Errorf("create request ID: %w", err))
+	}
+	payload := chatRequest{
+		ConversationID: input.ConversationID,
+		RequestID:      requestID,
+		Message:        input.Message,
+		ReadOnly:       input.ReadOnly,
+		WaitTimeoutMS:  waitTimeoutMS,
+	}
+
+	for {
+		response, requestErr := c.send(ctx, payload)
+		if requestErr != nil {
+			if !retryable(requestErr) {
+				return Response{}, record(span, requestErr)
+			}
+			if err = wait(ctx, retryDelay); err != nil {
+				return Response{}, record(span, fmt.Errorf("wait for assistant response: %w", err))
+			}
+			continue
+		}
+		if response.ConversationID != "" {
+			payload.ConversationID = response.ConversationID
+			span.SetAttributes(attribute.String("gen_ai.conversation.id", response.ConversationID))
+		}
+		if response.RequestID != "" {
+			payload.RequestID = response.RequestID
+		}
+		switch response.Status {
+		case "in_progress":
+			payload.Message = ""
+			if err = wait(ctx, pollDelay(response.PollAfterMS)); err != nil {
+				return Response{}, record(span, fmt.Errorf("wait to poll assistant response: %w", err))
+			}
+		case "completed", "failed", "rejected", "disabled":
+			span.SetAttributes(attribute.String("assistant.status", response.Status))
+			if response.Status != "completed" {
+				span.SetStatus(codes.Error, response.Status)
+			}
+			return response, nil
+		default:
+			return Response{}, record(span, fmt.Errorf("unexpected assistant status %q", response.Status))
+		}
+	}
+}
+
+func (c *Client) send(ctx context.Context, payload chatRequest) (Response, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return Response{}, fmt.Errorf("encode assistant request: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
+	if err != nil {
+		return Response{}, fmt.Errorf("create assistant request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if c.username != "" {
+		req.SetBasicAuth(c.username, c.password)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return Response{}, fmt.Errorf("call assistant API: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		contents, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
+		return Response{}, &HTTPError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(contents))}
+	}
+	var response Response
+	if err = json.NewDecoder(io.LimitReader(resp.Body, maxErrorBodyBytes)).Decode(&response); err != nil {
+		return Response{}, fmt.Errorf("decode assistant response: %w", err)
+	}
+	return response, nil
+}
+
+// HTTPError describes a non-success response from swarm-deploy.
+type HTTPError struct {
+	StatusCode int
+	Body       string
+}
+
+func (e *HTTPError) Error() string {
+	if e.Body == "" {
+		return fmt.Sprintf("assistant API returned HTTP %d", e.StatusCode)
+	}
+	return fmt.Sprintf("assistant API returned HTTP %d: %s", e.StatusCode, e.Body)
+}
+
+func retryable(err error) bool {
+	var httpErr *HTTPError
+	if errors.As(err, &httpErr) {
+		return httpErr.StatusCode >= http.StatusInternalServerError
+	}
+	return true
+}
+
+func pollDelay(milliseconds int) time.Duration {
+	if milliseconds <= 0 {
+		return 250 * time.Millisecond
+	}
+	delay := time.Duration(milliseconds) * time.Millisecond
+	if delay > 5*time.Second {
+		return 5 * time.Second
+	}
+	return delay
+}
+
+func wait(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+func randomID() (string, error) {
+	buffer := make([]byte, 16)
+	if _, err := rand.Read(buffer); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buffer), nil
+}
+
+func record(span trace.Span, err error) error {
+	span.RecordError(err)
+	span.SetStatus(codes.Error, err.Error())
+	return err
+}
