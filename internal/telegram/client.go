@@ -40,6 +40,7 @@ type Message struct {
 	MessageID       int64  `json:"message_id"`
 	MessageThreadID int64  `json:"message_thread_id,omitempty"`
 	From            *User  `json:"from,omitempty"`
+	SenderChat      *Chat  `json:"sender_chat,omitempty"`
 	Chat            Chat   `json:"chat"`
 	Text            string `json:"text,omitempty"`
 }

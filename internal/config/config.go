@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net/textproto"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -45,12 +46,18 @@ type SwarmDeployConfig struct {
 	RequestTimeout    time.Duration   `yaml:"-"`
 	RequestTimeoutRaw string          `yaml:"requestTimeout"`
 	BasicAuth         BasicAuthConfig `yaml:"basicAuth"`
+	AuthProxy         AuthProxyConfig `yaml:"authProxy"`
 }
 
 // BasicAuthConfig optionally authenticates the bot with swarm-deploy HTTP Basic authentication.
 type BasicAuthConfig struct {
 	Username     string `yaml:"username"`
 	PasswordPath string `yaml:"passwordPath"`
+}
+
+// AuthProxyConfig optionally authenticates each request with the originating Telegram user.
+type AuthProxyConfig struct {
+	LoginHeader string `yaml:"loginHeader"`
 }
 
 // AssistantConfig configures chat creation and polling behavior.
@@ -171,6 +178,14 @@ func (c Config) validate() error {
 	if (strings.TrimSpace(c.SwarmDeploy.BasicAuth.Username) == "") !=
 		(strings.TrimSpace(c.SwarmDeploy.BasicAuth.PasswordPath) == "") {
 		errs = append(errs, errors.New("swarmDeploy.basicAuth.username and passwordPath must be configured together"))
+	}
+	basicAuthConfigured := strings.TrimSpace(c.SwarmDeploy.BasicAuth.Username) != ""
+	authProxyHeader := strings.TrimSpace(c.SwarmDeploy.AuthProxy.LoginHeader)
+	if authProxyHeader != "" && textproto.CanonicalMIMEHeaderKey(authProxyHeader) == "" {
+		errs = append(errs, errors.New("swarmDeploy.authProxy.loginHeader must be a valid HTTP header name"))
+	}
+	if basicAuthConfigured && authProxyHeader != "" {
+		errs = append(errs, errors.New("swarmDeploy.basicAuth and authProxy are mutually exclusive"))
 	}
 	if c.Assistant.MaxWait <= 0 {
 		errs = append(errs, errors.New("assistant.maxWait must be positive"))

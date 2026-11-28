@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -171,7 +172,7 @@ func (a *App) handleMessage(ctx context.Context, message telegram.Message) {
 	if !found {
 		return
 	}
-	a.processPrompt(ctx, topic, text)
+	a.processPrompt(ctx, topic, text, telegramLogin(message.From, message.SenderChat, message.Chat.ID))
 }
 
 func (a *App) handleCommand(ctx context.Context, message telegram.Message, command string) {
@@ -209,7 +210,7 @@ func (a *App) handleCommand(ctx context.Context, message telegram.Message, comma
 	}
 }
 
-func (a *App) processPrompt(ctx context.Context, topic model.Topic, prompt string) {
+func (a *App) processPrompt(ctx context.Context, topic model.Topic, prompt, login string) {
 	ctx, span := a.tracer.Start(ctx, "Bot.ProcessPrompt", trace.WithAttributes(
 		attribute.Int64("telegram.chat.id", topic.ChatID),
 		attribute.Int64("telegram.message_thread.id", topic.ThreadID),
@@ -221,6 +222,7 @@ func (a *App) processPrompt(ctx context.Context, topic model.Topic, prompt strin
 		ConversationID: topic.ConversationID,
 		Message:        prompt,
 		ReadOnly:       a.config.ReadOnly,
+		Login:          login,
 	})
 	stopTyping()
 	if err != nil {
@@ -281,7 +283,7 @@ func (a *App) handleCallback(ctx context.Context, callback telegram.CallbackQuer
 	if err = a.telegram.AnswerCallbackQuery(ctx, callback.ID, "Selected"); err != nil {
 		a.logger.WarnContext(ctx, "failed to acknowledge Telegram callback", slogx.Error(err))
 	}
-	a.processPrompt(ctx, topic, selection.Value)
+	a.processPrompt(ctx, topic, selection.Value, telegramLogin(&callback.From, nil, key.ChatID))
 }
 
 func (a *App) buildMarkup(ctx context.Context, topic model.Topic, response swarmdeploy.Response) *telegram.InlineKeyboardMarkup {
@@ -387,6 +389,16 @@ func (a *App) fail(ctx context.Context, span trace.Span, key model.TopicKey, mes
 func (a *App) isAllowed(chatID int64) bool {
 	_, ok := a.allowed[chatID]
 	return ok
+}
+
+func telegramLogin(user *telegram.User, senderChat *telegram.Chat, fallbackChatID int64) string {
+	if senderChat != nil && senderChat.ID != 0 {
+		return "telegram:chat:" + strconv.FormatInt(senderChat.ID, 10)
+	}
+	if user != nil && user.ID != 0 {
+		return "telegram:" + strconv.FormatInt(user.ID, 10)
+	}
+	return "telegram:chat:" + strconv.FormatInt(fallbackChatID, 10)
 }
 
 func parseCommand(text string) (string, bool) {

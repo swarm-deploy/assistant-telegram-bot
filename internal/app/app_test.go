@@ -58,7 +58,10 @@ func TestTopicConversationLifecycle(t *testing.T) {
 	application := New(Config{
 		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true,
 	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
-	message := telegram.Message{Chat: telegram.Chat{ID: -1001, IsForum: true}, MessageThreadID: 42}
+	message := telegram.Message{
+		Chat: telegram.Chat{ID: -1001, IsForum: true}, MessageThreadID: 42,
+		From: &telegram.User{ID: 12345, Username: "operator"},
+	}
 
 	message.Text = "/connect"
 	application.handleMessage(ctx, message)
@@ -70,6 +73,9 @@ func TestTopicConversationLifecycle(t *testing.T) {
 	}
 	if !assistantClient.inputs[0].ReadOnly || assistantClient.inputs[0].ConversationID != "" {
 		t.Fatalf("assistant input = %#v", assistantClient.inputs[0])
+	}
+	if assistantClient.inputs[0].Login != "telegram:12345" {
+		t.Fatalf("assistant login = %q", assistantClient.inputs[0].Login)
 	}
 	topic, found, err := repositories.Find(ctx, model.TopicKey{ChatID: -1001, ThreadID: 42})
 	if err != nil || !found || topic.ConversationID != "conversation-1" {
@@ -88,6 +94,33 @@ func TestTopicConversationLifecycle(t *testing.T) {
 	}
 	if len(telegramClient.messages) < 4 {
 		t.Fatalf("Telegram messages = %#v", telegramClient.messages)
+	}
+}
+
+func TestTelegramLogin(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		user       *telegram.User
+		senderChat *telegram.Chat
+		fallback   int64
+		want       string
+	}{
+		{name: "user", user: &telegram.User{ID: 42, Username: "mutable"}, want: "telegram:42"},
+		{
+			name:       "anonymous sender chat",
+			user:       &telegram.User{ID: 1087968824},
+			senderChat: &telegram.Chat{ID: -1005},
+			want:       "telegram:chat:-1005",
+		},
+		{name: "fallback chat", fallback: -1007, want: "telegram:chat:-1007"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := telegramLogin(test.user, test.senderChat, test.fallback); got != test.want {
+				t.Fatalf("telegramLogin() = %q, want %q", got, test.want)
+			}
+		})
 	}
 }
 

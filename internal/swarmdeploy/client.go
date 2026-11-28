@@ -32,9 +32,15 @@ type Client struct {
 	endpoint string
 	http     *http.Client
 	maxWait  time.Duration
-	username string
-	password string
+	auth     Authentication
 	tracer   trace.Tracer
+}
+
+// Authentication configures one supported swarm-deploy authentication strategy.
+type Authentication struct {
+	BasicUsername        string
+	BasicPassword        string
+	AuthProxyLoginHeader string
 }
 
 // Input starts or continues one assistant conversation.
@@ -42,6 +48,7 @@ type Input struct {
 	ConversationID string
 	Message        string
 	ReadOnly       bool
+	Login          string
 }
 
 // Response is the terminal assistant result consumed by Telegram.
@@ -85,13 +92,12 @@ type chatRequest struct {
 }
 
 // NewClient constructs an Assistant API client.
-func NewClient(baseURL string, httpClient *http.Client, maxWait time.Duration, username, password string) *Client {
+func NewClient(baseURL string, httpClient *http.Client, maxWait time.Duration, auth Authentication) *Client {
 	return &Client{
 		endpoint: strings.TrimRight(baseURL, "/") + assistantChatPath,
 		http:     httpClient,
 		maxWait:  maxWait,
-		username: username,
-		password: password,
+		auth:     auth,
 		tracer:   otel.Tracer(tracerName),
 	}
 }
@@ -104,6 +110,9 @@ func (c *Client) Chat(ctx context.Context, input Input) (Response, error) {
 	defer span.End()
 	if input.ConversationID != "" {
 		span.SetAttributes(attribute.String("gen_ai.conversation.id", input.ConversationID))
+	}
+	if c.auth.AuthProxyLoginHeader != "" && strings.TrimSpace(input.Login) == "" {
+		return Response{}, record(span, errors.New("auth proxy login is required"))
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, c.maxWait)
@@ -121,7 +130,7 @@ func (c *Client) Chat(ctx context.Context, input Input) (Response, error) {
 	}
 
 	for {
-		response, requestErr := c.send(ctx, payload)
+		response, requestErr := c.send(ctx, payload, input.Login)
 		if requestErr != nil {
 			if !retryable(requestErr) {
 				return Response{}, record(span, requestErr)
@@ -156,7 +165,7 @@ func (c *Client) Chat(ctx context.Context, input Input) (Response, error) {
 	}
 }
 
-func (c *Client) send(ctx context.Context, payload chatRequest) (Response, error) {
+func (c *Client) send(ctx context.Context, payload chatRequest, login string) (Response, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return Response{}, fmt.Errorf("encode assistant request: %w", err)
@@ -166,8 +175,11 @@ func (c *Client) send(ctx context.Context, payload chatRequest) (Response, error
 		return Response{}, fmt.Errorf("create assistant request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if c.username != "" {
-		req.SetBasicAuth(c.username, c.password)
+	if c.auth.BasicUsername != "" {
+		req.SetBasicAuth(c.auth.BasicUsername, c.auth.BasicPassword)
+	}
+	if c.auth.AuthProxyLoginHeader != "" {
+		req.Header.Set(c.auth.AuthProxyLoginHeader, login)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {

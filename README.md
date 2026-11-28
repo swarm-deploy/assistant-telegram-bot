@@ -75,6 +75,21 @@ swarmDeploy:
     passwordPath: /run/secrets/swarm-deploy-password
 ```
 
+If swarm-deploy uses trusted auth proxy authentication, configure its login header instead:
+
+```yaml
+swarmDeploy:
+  baseUrl: http://swarm-deploy:8080
+  authProxy:
+    loginHeader: X-Forwarded-User
+```
+
+For every message, the bot sends a stable synthetic login based on Telegram's numeric user ID, for example `telegram:123456789`. Telegram usernames are not used as identities because they are optional and mutable. Inline-button actions are attributed to the user who clicked the button. Messages from an anonymous sender chat fall back to `telegram:chat:<chat-id>`.
+
+The auth proxy header affects authentication and audit attribution. The assistant chat itself stores only the creator of the chat; individual persisted turns do not currently contain author metadata.
+
+Configure either `basicAuth` or `authProxy`, not both. Direct auth proxy header injection is safe only when the swarm-deploy listener is reachable exclusively by trusted services, such as through the dedicated internal overlay network described below.
+
 The YAML decoder rejects unknown fields to catch configuration typos at startup.
 
 ## Run locally
@@ -152,5 +167,6 @@ Trace context is propagated to swarm-deploy through the HTTP client.
 - Only groups listed in `telegram.allowedChatIds` can connect topics.
 - Bot and swarm-deploy should communicate over a dedicated overlay network.
 - The bot token and optional swarm-deploy password are read from files intended for Docker Secrets.
+- With auth proxy authentication, each request is attributed to `telegram:<numeric-user-id>`.
 - `assistant.readOnly: true` disables writable assistant tools for newly created chats.
 - The current swarm-deploy Assistant API shares its HTTP listener with the rest of the Web API. The dedicated network limits clients but does not provide endpoint-level authorization; treat the bot container as a trusted service.

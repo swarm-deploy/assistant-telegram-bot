@@ -12,6 +12,10 @@ swarmDeploy:
   # basicAuth:
   #   username: telegram-bot
   #   passwordPath: /run/secrets/swarm-deploy-password
+  # Optional alternative for swarm-deploy auth proxy authentication.
+  # The bot sends telegram:<numeric-user-id> in this header for every assistant request.
+  # authProxy:
+  #   loginHeader: X-Forwarded-User
 
 assistant:
   readOnly: true

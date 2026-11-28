@@ -88,8 +88,11 @@ func run() error {
 		cfg.SwarmDeploy.BaseURL,
 		swarmHTTP,
 		cfg.Assistant.MaxWait,
-		cfg.SwarmDeploy.BasicAuth.Username,
-		swarmDeployPassword,
+		swarmdeploy.Authentication{
+			BasicUsername:        cfg.SwarmDeploy.BasicAuth.Username,
+			BasicPassword:        swarmDeployPassword,
+			AuthProxyLoginHeader: cfg.SwarmDeploy.AuthProxy.LoginHeader,
+		},
 	)
 
 	application := app.New(app.Config{

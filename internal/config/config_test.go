@@ -18,6 +18,8 @@ telegram:
   pollTimeout: 20s
 swarmDeploy:
   baseUrl: http://swarm-deploy:8080
+  authProxy:
+    loginHeader: X-Forwarded-User
 assistant:
   readOnly: true
   maxWait: 2m
@@ -45,6 +47,9 @@ tracing:
 	if cfg.SwarmDeploy.RequestTimeout != defaultRequestTimeout {
 		t.Fatalf("RequestTimeout = %s", cfg.SwarmDeploy.RequestTimeout)
 	}
+	if cfg.SwarmDeploy.AuthProxy.LoginHeader != "X-Forwarded-User" {
+		t.Fatalf("AuthProxy.LoginHeader = %q", cfg.SwarmDeploy.AuthProxy.LoginHeader)
+	}
 	if cfg.Assistant.MaxWait != 2*time.Minute {
 		t.Fatalf("MaxWait = %s", cfg.Assistant.MaxWait)
 	}
@@ -53,6 +58,29 @@ tracing:
 	}
 	if cfg.Tracing.ServiceName != defaultServiceName {
 		t.Fatalf("ServiceName = %q", cfg.Tracing.ServiceName)
+	}
+}
+
+func TestLoadRejectsMultipleAuthenticationStrategies(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	contents := []byte(`
+telegram:
+  tokenPath: token
+  allowedChatIds: [1]
+swarmDeploy:
+  baseUrl: http://swarm-deploy:8080
+  basicAuth:
+    username: bot
+    passwordPath: password
+  authProxy:
+    loginHeader: X-Forwarded-User
+`)
+	if err := os.WriteFile(path, contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(path); err == nil {
+		t.Fatal("Load() error = nil")
 	}
 }
 
