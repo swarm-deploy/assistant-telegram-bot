@@ -1,0 +1,7 @@
+/assistant-telegram-bot
+/config.yaml
+/data/
+*.db
+*.db-shm
+*.db-wal
+coverage.out
