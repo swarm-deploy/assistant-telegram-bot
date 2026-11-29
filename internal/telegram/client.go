@@ -92,6 +92,12 @@ type InlineKeyboardButton struct {
 	CallbackData string `json:"callback_data,omitempty"`
 }
 
+// ReplyParameters describes the Telegram message being replied to.
+type ReplyParameters struct {
+	MessageID                int64 `json:"message_id"`
+	AllowSendingWithoutReply bool  `json:"allow_sending_without_reply,omitempty"`
+}
+
 // ParseMode selects Telegram's server-side entity parser.
 type ParseMode string
 
@@ -143,18 +149,25 @@ func (c *Client) GetUpdates(ctx context.Context, offset int64, timeoutSeconds in
 // SendMessage sends a message to a forum topic.
 func (c *Client) SendMessage(
 	ctx context.Context,
-	chatID, threadID int64,
+	chatID, threadID, replyToMessageID int64,
 	text string,
 	parseMode ParseMode,
 	markup *InlineKeyboardMarkup,
 ) (Message, error) {
 	params := struct {
-		ChatID      int64                 `json:"chat_id"`
-		ThreadID    int64                 `json:"message_thread_id,omitempty"`
-		Text        string                `json:"text"`
-		ParseMode   ParseMode             `json:"parse_mode,omitempty"`
-		ReplyMarkup *InlineKeyboardMarkup `json:"reply_markup,omitempty"`
+		ChatID          int64                 `json:"chat_id"`
+		ThreadID        int64                 `json:"message_thread_id,omitempty"`
+		Text            string                `json:"text"`
+		ParseMode       ParseMode             `json:"parse_mode,omitempty"`
+		ReplyParameters *ReplyParameters      `json:"reply_parameters,omitempty"`
+		ReplyMarkup     *InlineKeyboardMarkup `json:"reply_markup,omitempty"`
 	}{ChatID: chatID, ThreadID: threadID, Text: text, ParseMode: parseMode, ReplyMarkup: markup}
+	if replyToMessageID != 0 {
+		params.ReplyParameters = &ReplyParameters{
+			MessageID:                replyToMessageID,
+			AllowSendingWithoutReply: true,
+		}
+	}
 	var message Message
 	if err := c.call(ctx, "sendMessage", params, &message); err != nil {
 		return Message{}, err

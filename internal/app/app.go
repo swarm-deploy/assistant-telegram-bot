@@ -40,7 +40,7 @@ const (
 type Telegram interface {
 	GetMe(ctx context.Context) (telegram.User, error)
 	GetUpdates(ctx context.Context, offset int64, timeoutSeconds int) ([]telegram.Update, error)
-	SendMessage(ctx context.Context, chatID, threadID int64, text string, parseMode telegram.ParseMode, markup *telegram.InlineKeyboardMarkup) (telegram.Message, error)
+	SendMessage(ctx context.Context, chatID, threadID, replyToMessageID int64, text string, parseMode telegram.ParseMode, markup *telegram.InlineKeyboardMarkup) (telegram.Message, error)
 	SendTyping(ctx context.Context, chatID, threadID int64) error
 	AnswerCallbackQuery(ctx context.Context, id, text string) error
 }
@@ -193,7 +193,7 @@ func (a *App) handleMessage(ctx context.Context, message telegram.Message) {
 		return
 	}
 	if found && topic.Mode == model.TopicModeConnected {
-		a.processPrompt(ctx, topic, withReplyContext(text, message.ReplyToMessage), telegramLogin(message.From, message.SenderChat, message.Chat.ID))
+		a.processPrompt(ctx, topic, withReplyContext(text, message.ReplyToMessage), telegramLogin(message.From, message.SenderChat, message.Chat.ID), message.MessageID)
 		return
 	}
 	prompt, mentioned := stripBotMention(text, message.Entities, a.bot)
@@ -211,7 +211,7 @@ func (a *App) handleMessage(ctx context.Context, message telegram.Message) {
 			return
 		}
 	}
-	a.processPrompt(ctx, topic, withReplyContext(prompt, message.ReplyToMessage), telegramLogin(message.From, message.SenderChat, message.Chat.ID))
+	a.processPrompt(ctx, topic, withReplyContext(prompt, message.ReplyToMessage), telegramLogin(message.From, message.SenderChat, message.Chat.ID), message.MessageID)
 }
 
 func isReplyToBot(message telegram.Message, bot telegram.User) bool {
@@ -273,7 +273,7 @@ func (a *App) handleCommand(ctx context.Context, message telegram.Message, comma
 	}
 }
 
-func (a *App) processPrompt(ctx context.Context, topic model.Topic, prompt, login string) {
+func (a *App) processPrompt(ctx context.Context, topic model.Topic, prompt, login string, replyToMessageID int64) {
 	ctx, span := a.tracer.Start(ctx, "Bot.ProcessPrompt", trace.WithAttributes(
 		attribute.Int64("telegram.chat.id", topic.ChatID),
 		attribute.Int64("telegram.message_thread.id", topic.ThreadID),
@@ -283,7 +283,7 @@ func (a *App) processPrompt(ctx context.Context, topic model.Topic, prompt, logi
 	if topic.ConversationID != "" && time.Since(topic.UpdatedAt) >= a.config.ChatTTL {
 		if err := a.topics.ResetConversation(ctx, key); err != nil {
 			a.fail(ctx, span, key, "failed to expire assistant conversation", err)
-			a.send(ctx, key, "The expired assistant chat could not be reset.", nil)
+			a.sendReply(ctx, key, "The expired assistant chat could not be reset.", nil, replyToMessageID)
 			return
 		}
 		topic.ConversationID = ""
@@ -298,13 +298,13 @@ func (a *App) processPrompt(ctx context.Context, topic model.Topic, prompt, logi
 	stopTyping()
 	if err != nil {
 		a.fail(ctx, span, key, "assistant request failed", err)
-		a.send(ctx, key, "The swarm-deploy assistant is temporarily unavailable.", nil)
+		a.sendReply(ctx, key, "The swarm-deploy assistant is temporarily unavailable.", nil, replyToMessageID)
 		return
 	}
 	if response.ConversationID != "" {
 		if err = a.topics.SetConversation(ctx, key, response.ConversationID); err != nil {
 			a.fail(ctx, span, key, "failed to persist assistant conversation", err)
-			a.send(ctx, key, "The assistant answered, but its chat could not be saved. Start a new chat with /new.", nil)
+			a.sendReply(ctx, key, "The assistant answered, but its chat could not be saved. Start a new chat with /new.", nil, replyToMessageID)
 			return
 		}
 		topic.ConversationID = response.ConversationID
@@ -314,7 +314,7 @@ func (a *App) processPrompt(ctx context.Context, topic model.Topic, prompt, logi
 		if message == "" {
 			message = "The swarm-deploy assistant could not complete the request."
 		}
-		a.send(ctx, key, message, nil)
+		a.sendReply(ctx, key, message, nil, replyToMessageID)
 		return
 	}
 	markup := a.buildMarkup(ctx, topic, response)
@@ -322,7 +322,7 @@ func (a *App) processPrompt(ctx context.Context, topic model.Topic, prompt, logi
 	if answer == "" {
 		answer = "Choose an option:"
 	}
-	if err = a.sendMarkdownChunks(ctx, key, answer, markup); err != nil {
+	if err = a.sendMarkdownChunks(ctx, key, answer, markup, replyToMessageID); err != nil {
 		a.fail(ctx, span, key, "failed to send assistant answer", err)
 	}
 }
@@ -358,7 +358,7 @@ func (a *App) handleCallback(ctx context.Context, callback telegram.CallbackQuer
 	if err = a.telegram.AnswerCallbackQuery(ctx, callback.ID, "Selected"); err != nil {
 		a.logger.WarnContext(ctx, "failed to acknowledge Telegram callback", slogx.Error(err))
 	}
-	a.processPrompt(ctx, topic, selection.Value, telegramLogin(&callback.From, nil, key.ChatID))
+	a.processPrompt(ctx, topic, selection.Value, telegramLogin(&callback.From, nil, key.ChatID), 0)
 }
 
 func (a *App) offerChats(ctx context.Context, message telegram.Message, key model.TopicKey) {
@@ -504,14 +504,24 @@ func (a *App) startTyping(ctx context.Context, key model.TopicKey) func() {
 	}
 }
 
-func (a *App) sendChunks(ctx context.Context, key model.TopicKey, text string, markup *telegram.InlineKeyboardMarkup) error {
+func (a *App) sendChunks(
+	ctx context.Context,
+	key model.TopicKey,
+	text string,
+	markup *telegram.InlineKeyboardMarkup,
+	replyToMessageID int64,
+) error {
 	chunks := splitText(text, telegramMessageLimit)
 	for index, chunk := range chunks {
 		var chunkMarkup *telegram.InlineKeyboardMarkup
 		if index == len(chunks)-1 {
 			chunkMarkup = markup
 		}
-		if _, err := a.telegram.SendMessage(ctx, key.ChatID, key.ThreadID, chunk, "", chunkMarkup); err != nil {
+		chunkReplyToMessageID := int64(0)
+		if index == 0 {
+			chunkReplyToMessageID = replyToMessageID
+		}
+		if _, err := a.telegram.SendMessage(ctx, key.ChatID, key.ThreadID, chunkReplyToMessageID, chunk, "", chunkMarkup); err != nil {
 			return err
 		}
 	}
@@ -523,6 +533,7 @@ func (a *App) sendMarkdownChunks(
 	key model.TopicKey,
 	text string,
 	markup *telegram.InlineKeyboardMarkup,
+	replyToMessageID int64,
 ) error {
 	chunks := splitText(text, telegramMessageLimit)
 	for index, chunk := range chunks {
@@ -534,10 +545,15 @@ func (a *App) sendMarkdownChunks(
 		if index == len(chunks)-1 {
 			chunkMarkup = markup
 		}
+		chunkReplyToMessageID := int64(0)
+		if index == 0 {
+			chunkReplyToMessageID = replyToMessageID
+		}
 		if _, err = a.telegram.SendMessage(
 			ctx,
 			key.ChatID,
 			key.ThreadID,
+			chunkReplyToMessageID,
 			formatted,
 			telegram.ParseModeHTML,
 			chunkMarkup,
@@ -549,7 +565,17 @@ func (a *App) sendMarkdownChunks(
 }
 
 func (a *App) send(ctx context.Context, key model.TopicKey, text string, markup *telegram.InlineKeyboardMarkup) {
-	if err := a.sendChunks(ctx, key, text, markup); err != nil {
+	a.sendReply(ctx, key, text, markup, 0)
+}
+
+func (a *App) sendReply(
+	ctx context.Context,
+	key model.TopicKey,
+	text string,
+	markup *telegram.InlineKeyboardMarkup,
+	replyToMessageID int64,
+) {
+	if err := a.sendChunks(ctx, key, text, markup, replyToMessageID); err != nil {
 		a.logger.ErrorContext(ctx, "failed to send Telegram message", slogx.Error(err))
 	}
 }
