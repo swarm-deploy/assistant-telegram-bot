@@ -81,6 +81,14 @@ type InlineKeyboardButton struct {
 	CallbackData string `json:"callback_data,omitempty"`
 }
 
+// ParseMode selects Telegram's server-side entity parser.
+type ParseMode string
+
+const (
+	// ParseModeHTML enables the restricted HTML syntax supported by Telegram.
+	ParseModeHTML ParseMode = "HTML"
+)
+
 type apiResponse struct {
 	OK          bool            `json:"ok"`
 	Result      json.RawMessage `json:"result"`
@@ -112,19 +120,21 @@ func (c *Client) GetUpdates(ctx context.Context, offset int64, timeoutSeconds in
 	return updates, nil
 }
 
-// SendMessage sends a plain-text message to a forum topic.
+// SendMessage sends a message to a forum topic.
 func (c *Client) SendMessage(
 	ctx context.Context,
 	chatID, threadID int64,
 	text string,
+	parseMode ParseMode,
 	markup *InlineKeyboardMarkup,
 ) (Message, error) {
 	params := struct {
 		ChatID      int64                 `json:"chat_id"`
 		ThreadID    int64                 `json:"message_thread_id,omitempty"`
 		Text        string                `json:"text"`
+		ParseMode   ParseMode             `json:"parse_mode,omitempty"`
 		ReplyMarkup *InlineKeyboardMarkup `json:"reply_markup,omitempty"`
-	}{ChatID: chatID, ThreadID: threadID, Text: text, ReplyMarkup: markup}
+	}{ChatID: chatID, ThreadID: threadID, Text: text, ParseMode: parseMode, ReplyMarkup: markup}
 	var message Message
 	if err := c.call(ctx, "sendMessage", params, &message); err != nil {
 		return Message{}, err

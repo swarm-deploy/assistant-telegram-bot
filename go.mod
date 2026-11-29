@@ -5,6 +5,7 @@ go 1.27
 require (
 	github.com/cappuccinotm/slogx v1.4.2
 	github.com/doug-martin/goqu/v9 v9.19.0
+	github.com/yuin/goldmark v1.7.13
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.71.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.47.0
