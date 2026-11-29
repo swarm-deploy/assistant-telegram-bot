@@ -14,7 +14,7 @@ flowchart LR
 
 - `/connect` connects the current Telegram forum topic.
 - Every subsequent text message in that topic is sent to the same swarm-deploy assistant chat without mentions or replies.
-- In other topics of an allowed group, mentioning the bot starts or continues an independent mention-only assistant chat. Messages without a mention remain ignored.
+- In other topics of an allowed group, mentioning the bot starts or continues an independent mention-only assistant chat. Replies to the bot continue that chat without another mention; unrelated messages remain ignored.
 - A later `/connect` promotes a mention-only topic while preserving its active assistant chat.
 - `/new` starts a new assistant chat for the next message. Previous chats remain in the common swarm-deploy history.
 - `/resume` shows up to 10 recent previous chats and resumes the selected chat in the current topic.

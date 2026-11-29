@@ -197,7 +197,7 @@ func (a *App) handleMessage(ctx context.Context, message telegram.Message) {
 		return
 	}
 	prompt, mentioned := stripBotMention(text, message.Entities, a.bot)
-	if !mentioned {
+	if !mentioned && !isReplyToBot(message, a.bot) {
 		return
 	}
 	if prompt == "" {
@@ -212,6 +212,11 @@ func (a *App) handleMessage(ctx context.Context, message telegram.Message) {
 		}
 	}
 	a.processPrompt(ctx, topic, prompt, telegramLogin(message.From, message.SenderChat, message.Chat.ID))
+}
+
+func isReplyToBot(message telegram.Message, bot telegram.User) bool {
+	return message.ReplyToMessage != nil && message.ReplyToMessage.From != nil &&
+		message.ReplyToMessage.From.ID == bot.ID
 }
 
 func (a *App) handleCommand(ctx context.Context, message telegram.Message, command string) {
