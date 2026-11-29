@@ -48,6 +48,47 @@ func TestSplitText(t *testing.T) {
 	}
 }
 
+func TestMessageTopicKey(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		message telegram.Message
+		want    model.TopicKey
+		ok      bool
+	}{
+		{
+			name: "general forum topic",
+			message: telegram.Message{
+				Chat: telegram.Chat{ID: -1001, Type: "supergroup", IsForum: true},
+			},
+			want: model.TopicKey{ChatID: -1001},
+			ok:   true,
+		},
+		{
+			name: "named forum topic",
+			message: telegram.Message{
+				Chat: telegram.Chat{ID: -1001, Type: "supergroup", IsForum: true}, MessageThreadID: 42,
+			},
+			want: model.TopicKey{ChatID: -1001, ThreadID: 42},
+			ok:   true,
+		},
+		{
+			name: "regular group",
+			message: telegram.Message{
+				Chat: telegram.Chat{ID: -1001, Type: "supergroup"},
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			key, ok := messageTopicKey(test.message)
+			if key != test.want || ok != test.ok {
+				t.Fatalf("messageTopicKey() = %#v, %v", key, ok)
+			}
+		})
+	}
+}
+
 func TestStripBotMentionUsesTelegramUTF16Offsets(t *testing.T) {
 	t.Parallel()
 	text := "🚀 @AssistantBot, проверь api"
@@ -260,11 +301,81 @@ func TestMentionCreatesMentionOnlyTopicAndKeepsConversation(t *testing.T) {
 		t.Fatalf("assistant calls after unmentioned follow-up = %d", len(assistantClient.inputs))
 	}
 
-	message.Text = "@assistant_bot and show its logs"
-	message.Entities = []telegram.MessageEntity{{Type: "mention", Offset: 0, Length: 14}}
+	message.ReplyToMessage = &telegram.Message{From: &telegram.User{ID: 99, IsBot: true}}
 	application.handleMessage(ctx, message)
 	if len(assistantClient.inputs) != 2 || assistantClient.inputs[1].ConversationID != "conversation-1" {
 		t.Fatalf("assistant follow-up inputs = %#v", assistantClient.inputs)
+	}
+	if assistantClient.inputs[1].Message != "and show its logs" {
+		t.Fatalf("assistant reply prompt = %q", assistantClient.inputs[1].Message)
+	}
+}
+
+func TestMentionOnlyTopicIgnoresRepliesToOtherUsers(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	telegramClient := &fakeTelegram{}
+	assistantClient := &fakeAssistant{}
+	repositories := newMemoryRepositories()
+	key := model.TopicKey{ChatID: -1001, ThreadID: 84}
+	repositories.topics[key] = model.Topic{
+		ChatID: key.ChatID, ThreadID: key.ThreadID, Mode: model.TopicModeMentionsOnly,
+		ConversationID: "conversation-1", CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
+	application := New(Config{
+		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
+	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
+	application.bot = telegram.User{ID: 99, Username: "assistant_bot"}
+
+	application.handleMessage(ctx, telegram.Message{
+		Chat: telegram.Chat{ID: key.ChatID, IsForum: true}, MessageThreadID: key.ThreadID,
+		From: &telegram.User{ID: 12345}, Text: "what do you think?",
+		ReplyToMessage: &telegram.Message{From: &telegram.User{ID: 77}},
+	})
+
+	if len(assistantClient.inputs) != 0 {
+		t.Fatalf("assistant calls = %d", len(assistantClient.inputs))
+	}
+}
+
+func TestMentionIncludesRepliedAlertContext(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	telegramClient := &fakeTelegram{}
+	assistantClient := &fakeAssistant{response: swarmdeploy.Response{
+		Status: "completed", ConversationID: "conversation-1", Answer: "deployment failed",
+	}}
+	repositories := newMemoryRepositories()
+	application := New(Config{
+		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
+	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
+	application.bot = telegram.User{ID: 99, Username: "assistant_bot"}
+
+	application.handleMessage(ctx, telegram.Message{
+		Chat: telegram.Chat{ID: -1001, IsForum: true}, MessageThreadID: 84,
+		From: &telegram.User{ID: 12345}, Text: "@assistant_bot what happened?",
+		Entities: []telegram.MessageEntity{{Type: "mention", Offset: 0, Length: 14}},
+		ReplyToMessage: &telegram.Message{
+			From: &telegram.User{ID: 77, IsBot: true},
+			Text: "Alert: prod/api has 0/2 replicas",
+		},
+	})
+
+	if len(assistantClient.inputs) != 1 {
+		t.Fatalf("assistant inputs = %#v", assistantClient.inputs)
+	}
+	prompt := assistantClient.inputs[0].Message
+	if !strings.Contains(prompt, "Alert: prod/api has 0/2 replicas") ||
+		!strings.Contains(prompt, "what happened?") || strings.Contains(prompt, "@assistant_bot") {
+		t.Fatalf("assistant prompt = %q", prompt)
+	}
+}
+
+func TestWithReplyContextUsesCaptionFallback(t *testing.T) {
+	t.Parallel()
+	prompt := withReplyContext("explain this alert", &telegram.Message{Caption: "Alert image caption"})
+	if !strings.Contains(prompt, "Alert image caption") || !strings.Contains(prompt, "explain this alert") {
+		t.Fatalf("withReplyContext() = %q", prompt)
 	}
 }
 

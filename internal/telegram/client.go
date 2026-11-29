@@ -43,7 +43,9 @@ type Message struct {
 	SenderChat      *Chat           `json:"sender_chat,omitempty"`
 	Chat            Chat            `json:"chat"`
 	Text            string          `json:"text,omitempty"`
+	Caption         string          `json:"caption,omitempty"`
 	Entities        []MessageEntity `json:"entities,omitempty"`
+	ReplyToMessage  *Message        `json:"reply_to_message,omitempty"`
 }
 
 // MessageEntity describes a special text range using Telegram's UTF-16 offsets.
