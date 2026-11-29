@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -131,6 +132,81 @@ func TestExpiredConversationStartsNewChat(t *testing.T) {
 	}
 }
 
+func TestResumeOffersPreviousChatsAndActivatesSelection(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	telegramClient := &fakeTelegram{}
+	assistantClient := &fakeAssistant{chats: []swarmdeploy.ChatSummary{
+		{ID: "current", Title: "Current chat"},
+		{ID: "previous", Title: "Investigate payments deployment"},
+	}}
+	repositories := newMemoryRepositories()
+	key := model.TopicKey{ChatID: -1001, ThreadID: 42}
+	repositories.topics[key] = model.Topic{
+		ChatID: key.ChatID, ThreadID: key.ThreadID, ConversationID: "current",
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
+	application := New(Config{
+		AllowedChatIDs: []int64{key.ChatID}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
+	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
+	message := telegram.Message{
+		MessageID: 7, Chat: telegram.Chat{ID: key.ChatID, IsForum: true}, MessageThreadID: key.ThreadID,
+		From: &telegram.User{ID: 12345}, Text: "/resume",
+	}
+
+	application.handleMessage(ctx, message)
+
+	if len(assistantClient.listLogins) != 1 || assistantClient.listLogins[0] != "telegram:12345" {
+		t.Fatalf("list logins = %#v", assistantClient.listLogins)
+	}
+	if len(telegramClient.markups) != 1 || telegramClient.markups[0] == nil {
+		t.Fatalf("markups = %#v", telegramClient.markups)
+	}
+	buttons := telegramClient.markups[0].InlineKeyboard
+	if len(buttons) != 1 || buttons[0][0].Text != "Investigate payments deployment" {
+		t.Fatalf("buttons = %#v", buttons)
+	}
+	callbackData := buttons[0][0].CallbackData
+	if !strings.HasPrefix(callbackData, "r:") {
+		t.Fatalf("callback data = %q", callbackData)
+	}
+
+	application.handleCallback(ctx, telegram.CallbackQuery{
+		ID: "callback", From: telegram.User{ID: 12345}, Data: callbackData,
+		Message: &telegram.Message{Chat: message.Chat, MessageThreadID: key.ThreadID},
+	})
+
+	topic, found, err := repositories.Find(ctx, key)
+	if err != nil || !found || topic.ConversationID != "previous" {
+		t.Fatalf("topic = %#v, found %v, error %v", topic, found, err)
+	}
+	if len(telegramClient.callbackAnswers) != 1 || telegramClient.callbackAnswers[0] != "Chat resumed" {
+		t.Fatalf("callback answers = %#v", telegramClient.callbackAnswers)
+	}
+}
+
+func TestResumeRequiresConnectedTopic(t *testing.T) {
+	t.Parallel()
+	telegramClient := &fakeTelegram{}
+	assistantClient := &fakeAssistant{}
+	repositories := newMemoryRepositories()
+	application := New(Config{
+		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
+	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
+
+	application.handleMessage(context.Background(), telegram.Message{
+		Chat: telegram.Chat{ID: -1001, IsForum: true}, MessageThreadID: 42,
+		From: &telegram.User{ID: 12345}, Text: "/resume",
+	})
+
+	if len(assistantClient.listLogins) != 0 {
+		t.Fatalf("list chats calls = %d", len(assistantClient.listLogins))
+	}
+	if len(telegramClient.messages) != 1 || telegramClient.messages[0] != "Connect this topic first with /connect." {
+		t.Fatalf("messages = %#v", telegramClient.messages)
+	}
+}
+
 func TestTelegramLogin(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -159,9 +235,11 @@ func TestTelegramLogin(t *testing.T) {
 }
 
 type fakeTelegram struct {
-	mu         sync.Mutex
-	messages   []string
-	parseModes []telegram.ParseMode
+	mu              sync.Mutex
+	messages        []string
+	parseModes      []telegram.ParseMode
+	markups         []*telegram.InlineKeyboardMarkup
+	callbackAnswers []string
 }
 
 func (f *fakeTelegram) GetUpdates(context.Context, int64, int) ([]telegram.Update, error) {
@@ -173,22 +251,35 @@ func (f *fakeTelegram) SendMessage(
 	_, _ int64,
 	text string,
 	parseMode telegram.ParseMode,
-	_ *telegram.InlineKeyboardMarkup,
+	markup *telegram.InlineKeyboardMarkup,
 ) (telegram.Message, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.messages = append(f.messages, text)
 	f.parseModes = append(f.parseModes, parseMode)
+	f.markups = append(f.markups, markup)
 	return telegram.Message{}, nil
 }
 
 func (f *fakeTelegram) SendTyping(context.Context, int64, int64) error { return nil }
 
-func (f *fakeTelegram) AnswerCallbackQuery(context.Context, string, string) error { return nil }
+func (f *fakeTelegram) AnswerCallbackQuery(_ context.Context, _, text string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.callbackAnswers = append(f.callbackAnswers, text)
+	return nil
+}
 
 type fakeAssistant struct {
-	inputs   []swarmdeploy.Input
-	response swarmdeploy.Response
+	inputs     []swarmdeploy.Input
+	response   swarmdeploy.Response
+	chats      []swarmdeploy.ChatSummary
+	listLogins []string
+}
+
+func (f *fakeAssistant) ListChats(_ context.Context, login string) ([]swarmdeploy.ChatSummary, error) {
+	f.listLogins = append(f.listLogins, login)
+	return f.chats, nil
 }
 
 func (f *fakeAssistant) Chat(_ context.Context, input swarmdeploy.Input) (swarmdeploy.Response, error) {
