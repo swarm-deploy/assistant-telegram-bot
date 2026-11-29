@@ -26,6 +26,8 @@ func TestParseCommand(t *testing.T) {
 		{input: "/new@assistant_bot", command: "new", is: true},
 		{input: "/unknown", command: "", is: true},
 		{input: "show services", command: "", is: false},
+		{input: "", command: "", is: false},
+		{input: "   ", command: "", is: false},
 	}
 	for _, test := range tests {
 		command, is := parseCommand(test.input)
@@ -117,9 +119,9 @@ func TestTopicConversationLifecycle(t *testing.T) {
 	}
 
 	message.Text = "/connect"
-	application.handleMessage(ctx, message)
+	application.handler.handleMessage(ctx, message)
 	message.Text = "show unhealthy services"
-	application.handleMessage(ctx, message)
+	application.handler.handleMessage(ctx, message)
 
 	if len(assistantClient.inputs) != 1 {
 		t.Fatalf("assistant calls = %d", len(assistantClient.inputs))
@@ -135,12 +137,12 @@ func TestTopicConversationLifecycle(t *testing.T) {
 		t.Fatalf("topic = %#v, found %v, error %v", topic, found, err)
 	}
 	message.Text = "and show its logs"
-	application.handleMessage(ctx, message)
+	application.handler.handleMessage(ctx, message)
 	if assistantClient.inputs[1].ConversationID != "conversation-1" {
 		t.Fatalf("follow-up input = %#v", assistantClient.inputs[1])
 	}
 	message.Text = "/new"
-	application.handleMessage(ctx, message)
+	application.handler.handleMessage(ctx, message)
 	topic, _, _ = repositories.Find(ctx, model.TopicKey{ChatID: -1001, ThreadID: 42})
 	if topic.ConversationID != "" {
 		t.Fatalf("conversation after /new = %q", topic.ConversationID)
@@ -174,7 +176,7 @@ func TestExpiredConversationStartsNewChat(t *testing.T) {
 		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
 	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
 
-	application.handleMessage(ctx, telegram.Message{
+	application.handler.handleMessage(ctx, telegram.Message{
 		Chat: telegram.Chat{ID: key.ChatID, IsForum: true}, MessageThreadID: key.ThreadID,
 		From: &telegram.User{ID: 12345}, Text: "show services",
 	})
@@ -210,7 +212,7 @@ func TestResumeOffersPreviousChatsAndActivatesSelection(t *testing.T) {
 		From: &telegram.User{ID: 12345}, Text: "/resume",
 	}
 
-	application.handleMessage(ctx, message)
+	application.handler.handleMessage(ctx, message)
 
 	if len(assistantClient.listLogins) != 1 || assistantClient.listLogins[0] != "telegram:12345" {
 		t.Fatalf("list logins = %#v", assistantClient.listLogins)
@@ -227,7 +229,7 @@ func TestResumeOffersPreviousChatsAndActivatesSelection(t *testing.T) {
 		t.Fatalf("callback data = %q", callbackData)
 	}
 
-	application.handleCallback(ctx, telegram.CallbackQuery{
+	application.handler.handleCallback(ctx, telegram.CallbackQuery{
 		ID: "callback", From: telegram.User{ID: 12345}, Data: callbackData,
 		Message: &telegram.Message{Chat: message.Chat, MessageThreadID: key.ThreadID},
 	})
@@ -250,7 +252,7 @@ func TestResumeRequiresConnectedTopic(t *testing.T) {
 		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
 	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
 
-	application.handleMessage(context.Background(), telegram.Message{
+	application.handler.handleMessage(context.Background(), telegram.Message{
 		Chat: telegram.Chat{ID: -1001, IsForum: true}, MessageThreadID: 42,
 		From: &telegram.User{ID: 12345}, Text: "/resume",
 	})
@@ -274,21 +276,21 @@ func TestMentionCreatesMentionOnlyTopicAndKeepsConversation(t *testing.T) {
 	application := New(Config{
 		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
 	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
-	application.bot = telegram.User{ID: 99, Username: "assistant_bot"}
+	application.handler.bot = telegram.User{ID: 99, Username: "assistant_bot"}
 	message := telegram.Message{
 		Chat: telegram.Chat{ID: -1001, IsForum: true}, MessageThreadID: 84,
 		From: &telegram.User{ID: 12345},
 	}
 
 	message.Text = "ordinary topic message"
-	application.handleMessage(ctx, message)
+	application.handler.handleMessage(ctx, message)
 	if len(assistantClient.inputs) != 0 {
 		t.Fatalf("assistant calls before mention = %d", len(assistantClient.inputs))
 	}
 
 	message.Text = "@assistant_bot show unhealthy services"
 	message.Entities = []telegram.MessageEntity{{Type: "mention", Offset: 0, Length: 14}}
-	application.handleMessage(ctx, message)
+	application.handler.handleMessage(ctx, message)
 	if len(assistantClient.inputs) != 1 || assistantClient.inputs[0].Message != "show unhealthy services" {
 		t.Fatalf("assistant inputs = %#v", assistantClient.inputs)
 	}
@@ -299,13 +301,13 @@ func TestMentionCreatesMentionOnlyTopicAndKeepsConversation(t *testing.T) {
 
 	message.Text = "and show its logs"
 	message.Entities = nil
-	application.handleMessage(ctx, message)
+	application.handler.handleMessage(ctx, message)
 	if len(assistantClient.inputs) != 1 {
 		t.Fatalf("assistant calls after unmentioned follow-up = %d", len(assistantClient.inputs))
 	}
 
 	message.ReplyToMessage = &telegram.Message{From: &telegram.User{ID: 99, IsBot: true}}
-	application.handleMessage(ctx, message)
+	application.handler.handleMessage(ctx, message)
 	if len(assistantClient.inputs) != 2 || assistantClient.inputs[1].ConversationID != "conversation-1" {
 		t.Fatalf("assistant follow-up inputs = %#v", assistantClient.inputs)
 	}
@@ -328,9 +330,9 @@ func TestMentionOnlyTopicIgnoresRepliesToOtherUsers(t *testing.T) {
 	application := New(Config{
 		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
 	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
-	application.bot = telegram.User{ID: 99, Username: "assistant_bot"}
+	application.handler.bot = telegram.User{ID: 99, Username: "assistant_bot"}
 
-	application.handleMessage(ctx, telegram.Message{
+	application.handler.handleMessage(ctx, telegram.Message{
 		Chat: telegram.Chat{ID: key.ChatID, IsForum: true}, MessageThreadID: key.ThreadID,
 		From: &telegram.User{ID: 12345}, Text: "what do you think?",
 		ReplyToMessage: &telegram.Message{From: &telegram.User{ID: 77}},
@@ -352,9 +354,9 @@ func TestMentionIncludesRepliedAlertContext(t *testing.T) {
 	application := New(Config{
 		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
 	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
-	application.bot = telegram.User{ID: 99, Username: "assistant_bot"}
+	application.handler.bot = telegram.User{ID: 99, Username: "assistant_bot"}
 
-	application.handleMessage(ctx, telegram.Message{
+	application.handler.handleMessage(ctx, telegram.Message{
 		MessageID: 17, Chat: telegram.Chat{ID: -1001, IsForum: true}, MessageThreadID: 84,
 		From: &telegram.User{ID: 12345}, Text: "@assistant_bot what happened?",
 		Entities: []telegram.MessageEntity{{Type: "mention", Offset: 0, Length: 14}},
@@ -404,9 +406,9 @@ func TestConnectPromotesMentionOnlyTopic(t *testing.T) {
 
 	message := telegram.Message{Chat: telegram.Chat{ID: key.ChatID, IsForum: true}, MessageThreadID: key.ThreadID}
 	message.Text = "/connect"
-	application.handleMessage(ctx, message)
+	application.handler.handleMessage(ctx, message)
 	message.Text = "show services"
-	application.handleMessage(ctx, message)
+	application.handler.handleMessage(ctx, message)
 
 	topic, _, _ := repositories.Find(ctx, key)
 	if topic.Mode != model.TopicModeConnected {
@@ -445,9 +447,9 @@ func TestTelegramLogin(t *testing.T) {
 }
 
 type fakeTelegram struct {
-	mu              sync.Mutex
-	messages        []string
-	parseModes      []telegram.ParseMode
+	mu                sync.Mutex
+	messages          []string
+	parseModes        []telegram.ParseMode
 	markups           []*telegram.InlineKeyboardMarkup
 	replyToMessageIDs []int64
 	callbackAnswers   []string
