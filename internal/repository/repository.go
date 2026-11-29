@@ -13,6 +13,7 @@ var ErrNotFound = errors.New("model not found")
 // Topic persists Telegram topic bindings and their active assistant chat.
 type Topic interface {
 	Connect(ctx context.Context, key model.TopicKey) (model.Topic, error)
+	ConnectMention(ctx context.Context, key model.TopicKey) (model.Topic, error)
 	Find(ctx context.Context, key model.TopicKey) (model.Topic, bool, error)
 	SetConversation(ctx context.Context, key model.TopicKey, conversationID string) error
 	ResetConversation(ctx context.Context, key model.TopicKey) error

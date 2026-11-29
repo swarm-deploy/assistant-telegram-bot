@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -27,7 +28,8 @@ func TestTopicLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if topic.ChatID != key.ChatID || topic.ThreadID != key.ThreadID || topic.ConversationID != "" {
+	if topic.ChatID != key.ChatID || topic.ThreadID != key.ThreadID ||
+		topic.Mode != model.TopicModeConnected || topic.ConversationID != "" {
 		t.Fatalf("Connect() = %#v", topic)
 	}
 	if err = store.SetConversation(ctx, key, "conversation-1"); err != nil {
@@ -50,6 +52,47 @@ func TestTopicLifecycle(t *testing.T) {
 	if err = store.ResetConversation(ctx, key); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("ResetConversation() error = %v", err)
 	}
+}
+
+func TestMentionTopicCanBePromotedWithoutLosingConversation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	store, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	key := model.TopicKey{ChatID: -1001, ThreadID: 84}
+
+	topic, err := store.ConnectMention(ctx, key)
+	if err != nil || topic.Mode != model.TopicModeMentionsOnly {
+		t.Fatalf("ConnectMention() = %#v, error %v", topic, err)
+	}
+	if err = store.SetConversation(ctx, key, "conversation-1"); err != nil {
+		t.Fatal(err)
+	}
+	topic, err = store.Connect(ctx, key)
+	if err != nil || topic.Mode != model.TopicModeConnected || topic.ConversationID != "conversation-1" {
+		t.Fatalf("Connect() = %#v, error %v", topic, err)
+	}
+}
+
+func TestMigrationsAreNotRepeated(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "bot.db")
+	store, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = Open(ctx, path)
+	if err != nil {
+		t.Fatalf("second Open() error = %v", err)
+	}
+	_ = store.Close()
 }
 
 func TestSelectionConsume(t *testing.T) {

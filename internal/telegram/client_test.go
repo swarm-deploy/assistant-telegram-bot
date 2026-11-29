@@ -59,6 +59,26 @@ func TestGetUpdates(t *testing.T) {
 	}
 }
 
+func TestGetMe(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/bottoken/getMe" {
+			t.Errorf("path = %q", request.URL.Path)
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(`{"ok":true,"result":{"id":99,"is_bot":true,"first_name":"Assistant","username":"assistant_bot"}}`))
+	}))
+	defer server.Close()
+	client := NewClient(server.URL, "token", server.Client())
+	user, err := client.GetMe(context.Background())
+	if err != nil {
+		t.Fatalf("GetMe() error = %v", err)
+	}
+	if user.ID != 99 || user.Username != "assistant_bot" || !user.IsBot {
+		t.Fatalf("GetMe() = %#v", user)
+	}
+}
+
 func TestErrorRedactsToken(t *testing.T) {
 	t.Parallel()
 	const token = "secret-token"

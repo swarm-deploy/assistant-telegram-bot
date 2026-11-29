@@ -14,6 +14,8 @@ flowchart LR
 
 - `/connect` connects the current Telegram forum topic.
 - Every subsequent text message in that topic is sent to the same swarm-deploy assistant chat without mentions or replies.
+- In other topics of an allowed group, mentioning the bot starts or continues an independent mention-only assistant chat. Messages without a mention remain ignored.
+- A later `/connect` promotes a mention-only topic while preserving its active assistant chat.
 - `/new` starts a new assistant chat for the next message. Previous chats remain in the common swarm-deploy history.
 - `/resume` shows up to 10 recent previous chats and resumes the selected chat in the current topic.
 - `/disconnect` stops handling messages from the topic.
@@ -31,7 +33,7 @@ The bot uses Telegram long polling and does not expose an inbound port.
 3. Add the bot to a supergroup with Topics enabled.
 4. Put the bot token into a file or Docker Secret. Do not store it in YAML.
 5. Add the group's numeric ID to `telegram.allowedChatIds`.
-6. Start the service and send `/connect` inside the topic that should host the assistant.
+6. Start the service and send `/connect` inside the topic that should always host the assistant. In other topics, mention the bot by username when a response is needed.
 
 If the group ID is unknown, send `/connect` once and inspect the service log entry `rejected /connect from a Telegram chat outside the allowlist`. Add the logged `telegram.chat.id` to the configuration and restart the service.
 
@@ -167,7 +169,7 @@ No ports are published. The example runs one replica because SQLite is stored on
 
 SQLite stores:
 
-- connected Telegram topics;
+- connected and mention-only Telegram topics;
 - the active swarm-deploy `conversation_id` for each topic;
 - short-lived inline-selection callback values.
 

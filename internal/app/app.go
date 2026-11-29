@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/cappuccinotm/slogx"
@@ -36,6 +38,7 @@ const (
 
 // Telegram describes the Bot API operations used by the application.
 type Telegram interface {
+	GetMe(ctx context.Context) (telegram.User, error)
 	GetUpdates(ctx context.Context, offset int64, timeoutSeconds int) ([]telegram.Update, error)
 	SendMessage(ctx context.Context, chatID, threadID int64, text string, parseMode telegram.ParseMode, markup *telegram.InlineKeyboardMarkup) (telegram.Message, error)
 	SendTyping(ctx context.Context, chatID, threadID int64) error
@@ -67,6 +70,7 @@ type App struct {
 	dispatcher *dispatcher
 	logger     *slog.Logger
 	tracer     trace.Tracer
+	bot        telegram.User
 }
 
 // New constructs the bot application.
@@ -91,6 +95,14 @@ func New(
 
 // Run polls Telegram until the context is canceled.
 func (a *App) Run(ctx context.Context) error {
+	bot, err := a.telegram.GetMe(ctx)
+	if err != nil {
+		return fmt.Errorf("read Telegram bot identity: %w", err)
+	}
+	if bot.ID == 0 || strings.TrimSpace(bot.Username) == "" {
+		return errors.New("Telegram bot identity has no ID or username")
+	}
+	a.bot = bot
 	if err := a.selections.Prune(ctx); err != nil {
 		a.logger.WarnContext(ctx, "failed to prune expired selections", slogx.Error(err))
 	}
@@ -173,10 +185,26 @@ func (a *App) handleMessage(ctx context.Context, message telegram.Message) {
 		a.fail(ctx, span, key, "failed to read topic binding", err)
 		return
 	}
-	if !found {
+	if found && topic.Mode == model.TopicModeConnected {
+		a.processPrompt(ctx, topic, text, telegramLogin(message.From, message.SenderChat, message.Chat.ID))
 		return
 	}
-	a.processPrompt(ctx, topic, text, telegramLogin(message.From, message.SenderChat, message.Chat.ID))
+	prompt, mentioned := stripBotMention(text, message.Entities, a.bot)
+	if !mentioned {
+		return
+	}
+	if prompt == "" {
+		a.send(ctx, key, "Add a question after the bot mention.", nil)
+		return
+	}
+	if !found {
+		topic, err = a.topics.ConnectMention(ctx, key)
+		if err != nil {
+			a.fail(ctx, span, key, "failed to connect mention-only topic", err)
+			return
+		}
+	}
+	a.processPrompt(ctx, topic, prompt, telegramLogin(message.From, message.SenderChat, message.Chat.ID))
 }
 
 func (a *App) handleCommand(ctx context.Context, message telegram.Message, command string) {
@@ -208,7 +236,7 @@ func (a *App) handleCommand(ctx context.Context, message telegram.Message, comma
 		a.send(ctx, key, "This topic is disconnected from the swarm-deploy assistant.", nil)
 	case "help", "start":
 		a.send(ctx, key, strings.Join([]string{
-			"/connect — connect this topic",
+			"/connect — handle every message in this topic",
 			"/new — start a new assistant chat",
 			"/resume — resume a previous assistant chat",
 			"/disconnect — disconnect this topic",
@@ -540,6 +568,62 @@ func parseCommand(text string) (string, bool) {
 		return strings.ToLower(word), true
 	default:
 		return "", true
+	}
+}
+
+type textRange struct {
+	start int
+	end   int
+}
+
+func stripBotMention(text string, entities []telegram.MessageEntity, bot telegram.User) (string, bool) {
+	encoded := utf16.Encode([]rune(text))
+	ranges := make([]textRange, 0, len(entities))
+	for _, entity := range entities {
+		if entity.Offset < 0 || entity.Length <= 0 || entity.Offset+entity.Length > len(encoded) {
+			continue
+		}
+		matches := false
+		switch entity.Type {
+		case "mention":
+			value := string(utf16.Decode(encoded[entity.Offset : entity.Offset+entity.Length]))
+			matches = strings.EqualFold(value, "@"+bot.Username)
+		case "text_mention":
+			matches = entity.User != nil && entity.User.ID == bot.ID
+		}
+		if matches {
+			end := entity.Offset + entity.Length
+			for end < len(encoded) && isMentionSeparator(encoded[end]) {
+				end++
+			}
+			ranges = append(ranges, textRange{start: entity.Offset, end: end})
+		}
+	}
+	if len(ranges) == 0 {
+		return text, false
+	}
+	sort.Slice(ranges, func(i, j int) bool { return ranges[i].start < ranges[j].start })
+	result := make([]uint16, 0, len(encoded))
+	position := 0
+	for _, textRange := range ranges {
+		if textRange.start < position {
+			continue
+		}
+		result = append(result, encoded[position:textRange.start]...)
+		position = textRange.end
+	}
+	result = append(result, encoded[position:]...)
+	prompt := strings.TrimSpace(string(utf16.Decode(result)))
+	prompt = strings.TrimSpace(strings.TrimLeft(prompt, ",:;-—"))
+	return prompt, true
+}
+
+func isMentionSeparator(value uint16) bool {
+	switch value {
+	case ' ', '\t', '\n', '\r', ',', ':', ';', '-', '—':
+		return true
+	default:
+		return false
 	}
 }
 

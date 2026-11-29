@@ -82,6 +82,14 @@ func (s *Store) configure(ctx context.Context, path string) error {
 }
 
 func (s *Store) migrate(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			name TEXT PRIMARY KEY,
+			applied_at INTEGER NOT NULL
+		)
+	`); err != nil {
+		return fmt.Errorf("create migration history: %w", err)
+	}
 	entries, err := fs.ReadDir(migrations, "migrations")
 	if err != nil {
 		return fmt.Errorf("read migrations: %w", err)
@@ -91,12 +99,39 @@ func (s *Store) migrate(ctx context.Context) error {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
 			continue
 		}
+		var applied int
+		if err = s.db.QueryRowContext(
+			ctx,
+			"SELECT COUNT(*) FROM schema_migrations WHERE name = ?",
+			entry.Name(),
+		).Scan(&applied); err != nil {
+			return fmt.Errorf("check migration %s: %w", entry.Name(), err)
+		}
+		if applied != 0 {
+			continue
+		}
 		contents, readErr := migrations.ReadFile("migrations/" + entry.Name())
 		if readErr != nil {
 			return fmt.Errorf("read migration %s: %w", entry.Name(), readErr)
 		}
-		if _, execErr := s.db.ExecContext(ctx, string(contents)); execErr != nil {
+		tx, beginErr := s.db.BeginTx(ctx, nil)
+		if beginErr != nil {
+			return fmt.Errorf("begin migration %s: %w", entry.Name(), beginErr)
+		}
+		if _, execErr := tx.ExecContext(ctx, string(contents)); execErr != nil {
+			_ = tx.Rollback()
 			return fmt.Errorf("apply migration %s: %w", entry.Name(), execErr)
+		}
+		if _, execErr := tx.ExecContext(
+			ctx,
+			"INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)",
+			entry.Name(), time.Now().UTC().UnixMilli(),
+		); execErr != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("record migration %s: %w", entry.Name(), execErr)
+		}
+		if commitErr := tx.Commit(); commitErr != nil {
+			return fmt.Errorf("commit migration %s: %w", entry.Name(), commitErr)
 		}
 	}
 	return nil
@@ -104,11 +139,20 @@ func (s *Store) migrate(ctx context.Context) error {
 
 // Connect creates a topic binding if needed and returns its current state.
 func (s *Store) Connect(ctx context.Context, key model.TopicKey) (model.Topic, error) {
+	return s.connect(ctx, key, model.TopicModeConnected)
+}
+
+// ConnectMention creates a mention-only topic binding without downgrading a connected topic.
+func (s *Store) ConnectMention(ctx context.Context, key model.TopicKey) (model.Topic, error) {
+	return s.connect(ctx, key, model.TopicModeMentionsOnly)
+}
+
+func (s *Store) connect(ctx context.Context, key model.TopicKey, mode model.TopicMode) (model.Topic, error) {
 	ctx, span := s.start(ctx, "Topic.Connect", key)
 	defer span.End()
 	now := time.Now().UTC()
 	query, args, err := s.dialect.Insert("telegram_topics").Rows(goqu.Record{
-		"chat_id": key.ChatID, "thread_id": key.ThreadID, "conversation_id": "",
+		"chat_id": key.ChatID, "thread_id": key.ThreadID, "mode": mode, "conversation_id": "",
 		"created_at": now.UnixMilli(), "updated_at": now.UnixMilli(),
 	}).OnConflict(goqu.DoNothing()).Prepared(true).ToSQL()
 	if err != nil {
@@ -116,6 +160,17 @@ func (s *Store) Connect(ctx context.Context, key model.TopicKey) (model.Topic, e
 	}
 	if _, err = s.db.ExecContext(ctx, query, args...); err != nil {
 		return model.Topic{}, s.record(span, fmt.Errorf("connect topic: %w", err))
+	}
+	if mode == model.TopicModeConnected {
+		query, args, err = s.dialect.Update("telegram_topics").Set(goqu.Record{
+			"mode": model.TopicModeConnected,
+		}).Where(goqu.Ex{"chat_id": key.ChatID, "thread_id": key.ThreadID}).Prepared(true).ToSQL()
+		if err != nil {
+			return model.Topic{}, s.record(span, fmt.Errorf("build promote topic query: %w", err))
+		}
+		if _, err = s.db.ExecContext(ctx, query, args...); err != nil {
+			return model.Topic{}, s.record(span, fmt.Errorf("promote topic: %w", err))
+		}
 	}
 	topic, found, err := s.find(ctx, key)
 	if err != nil {
@@ -140,7 +195,7 @@ func (s *Store) Find(ctx context.Context, key model.TopicKey) (model.Topic, bool
 
 func (s *Store) find(ctx context.Context, key model.TopicKey) (model.Topic, bool, error) {
 	query, args, err := s.dialect.From("telegram_topics").
-		Select("chat_id", "thread_id", "conversation_id", "created_at", "updated_at").
+		Select("chat_id", "thread_id", "mode", "conversation_id", "created_at", "updated_at").
 		Where(goqu.Ex{"chat_id": key.ChatID, "thread_id": key.ThreadID}).Prepared(true).ToSQL()
 	if err != nil {
 		return model.Topic{}, false, fmt.Errorf("build find topic query: %w", err)
@@ -148,7 +203,7 @@ func (s *Store) find(ctx context.Context, key model.TopicKey) (model.Topic, bool
 	var topic model.Topic
 	var createdAt, updatedAt int64
 	err = s.db.QueryRowContext(ctx, query, args...).Scan(
-		&topic.ChatID, &topic.ThreadID, &topic.ConversationID, &createdAt, &updatedAt,
+		&topic.ChatID, &topic.ThreadID, &topic.Mode, &topic.ConversationID, &createdAt, &updatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.Topic{}, false, nil

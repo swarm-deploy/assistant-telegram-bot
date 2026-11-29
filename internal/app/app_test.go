@@ -48,6 +48,17 @@ func TestSplitText(t *testing.T) {
 	}
 }
 
+func TestStripBotMentionUsesTelegramUTF16Offsets(t *testing.T) {
+	t.Parallel()
+	text := "🚀 @AssistantBot, проверь api"
+	prompt, mentioned := stripBotMention(text, []telegram.MessageEntity{{
+		Type: "mention", Offset: 3, Length: 13,
+	}}, telegram.User{ID: 99, Username: "assistantbot"})
+	if !mentioned || prompt != "🚀 проверь api" {
+		t.Fatalf("stripBotMention() = %q, %v", prompt, mentioned)
+	}
+}
+
 func TestTopicConversationLifecycle(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -111,8 +122,9 @@ func TestExpiredConversationStartsNewChat(t *testing.T) {
 	repositories := newMemoryRepositories()
 	key := model.TopicKey{ChatID: -1001, ThreadID: 42}
 	repositories.topics[key] = model.Topic{
-		ChatID: key.ChatID, ThreadID: key.ThreadID, ConversationID: "conversation-1",
-		CreatedAt: time.Now().Add(-2 * time.Hour), UpdatedAt: time.Now().Add(-2 * time.Hour),
+		ChatID: key.ChatID, ThreadID: key.ThreadID, Mode: model.TopicModeConnected,
+		ConversationID: "conversation-1",
+		CreatedAt:      time.Now().Add(-2 * time.Hour), UpdatedAt: time.Now().Add(-2 * time.Hour),
 	}
 	application := New(Config{
 		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
@@ -143,7 +155,7 @@ func TestResumeOffersPreviousChatsAndActivatesSelection(t *testing.T) {
 	repositories := newMemoryRepositories()
 	key := model.TopicKey{ChatID: -1001, ThreadID: 42}
 	repositories.topics[key] = model.Topic{
-		ChatID: key.ChatID, ThreadID: key.ThreadID, ConversationID: "current",
+		ChatID: key.ChatID, ThreadID: key.ThreadID, Mode: model.TopicModeConnected, ConversationID: "current",
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
 	application := New(Config{
@@ -207,6 +219,87 @@ func TestResumeRequiresConnectedTopic(t *testing.T) {
 	}
 }
 
+func TestMentionCreatesMentionOnlyTopicAndKeepsConversation(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	telegramClient := &fakeTelegram{}
+	assistantClient := &fakeAssistant{response: swarmdeploy.Response{
+		Status: "completed", ConversationID: "conversation-1", Answer: "healthy",
+	}}
+	repositories := newMemoryRepositories()
+	application := New(Config{
+		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
+	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
+	application.bot = telegram.User{ID: 99, Username: "assistant_bot"}
+	message := telegram.Message{
+		Chat: telegram.Chat{ID: -1001, IsForum: true}, MessageThreadID: 84,
+		From: &telegram.User{ID: 12345},
+	}
+
+	message.Text = "ordinary topic message"
+	application.handleMessage(ctx, message)
+	if len(assistantClient.inputs) != 0 {
+		t.Fatalf("assistant calls before mention = %d", len(assistantClient.inputs))
+	}
+
+	message.Text = "@assistant_bot show unhealthy services"
+	message.Entities = []telegram.MessageEntity{{Type: "mention", Offset: 0, Length: 14}}
+	application.handleMessage(ctx, message)
+	if len(assistantClient.inputs) != 1 || assistantClient.inputs[0].Message != "show unhealthy services" {
+		t.Fatalf("assistant inputs = %#v", assistantClient.inputs)
+	}
+	topic, found, err := repositories.Find(ctx, model.TopicKey{ChatID: -1001, ThreadID: 84})
+	if err != nil || !found || topic.Mode != model.TopicModeMentionsOnly || topic.ConversationID != "conversation-1" {
+		t.Fatalf("topic = %#v, found %v, error %v", topic, found, err)
+	}
+
+	message.Text = "and show its logs"
+	message.Entities = nil
+	application.handleMessage(ctx, message)
+	if len(assistantClient.inputs) != 1 {
+		t.Fatalf("assistant calls after unmentioned follow-up = %d", len(assistantClient.inputs))
+	}
+
+	message.Text = "@assistant_bot and show its logs"
+	message.Entities = []telegram.MessageEntity{{Type: "mention", Offset: 0, Length: 14}}
+	application.handleMessage(ctx, message)
+	if len(assistantClient.inputs) != 2 || assistantClient.inputs[1].ConversationID != "conversation-1" {
+		t.Fatalf("assistant follow-up inputs = %#v", assistantClient.inputs)
+	}
+}
+
+func TestConnectPromotesMentionOnlyTopic(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	telegramClient := &fakeTelegram{}
+	assistantClient := &fakeAssistant{response: swarmdeploy.Response{
+		Status: "completed", ConversationID: "conversation-1", Answer: "healthy",
+	}}
+	repositories := newMemoryRepositories()
+	key := model.TopicKey{ChatID: -1001, ThreadID: 84}
+	repositories.topics[key] = model.Topic{
+		ChatID: key.ChatID, ThreadID: key.ThreadID, Mode: model.TopicModeMentionsOnly,
+		ConversationID: "conversation-1", CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
+	application := New(Config{
+		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
+	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
+
+	message := telegram.Message{Chat: telegram.Chat{ID: key.ChatID, IsForum: true}, MessageThreadID: key.ThreadID}
+	message.Text = "/connect"
+	application.handleMessage(ctx, message)
+	message.Text = "show services"
+	application.handleMessage(ctx, message)
+
+	topic, _, _ := repositories.Find(ctx, key)
+	if topic.Mode != model.TopicModeConnected {
+		t.Fatalf("topic mode = %q", topic.Mode)
+	}
+	if len(assistantClient.inputs) != 1 || assistantClient.inputs[0].ConversationID != "conversation-1" {
+		t.Fatalf("assistant inputs = %#v", assistantClient.inputs)
+	}
+}
+
 func TestTelegramLogin(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
@@ -240,6 +333,10 @@ type fakeTelegram struct {
 	parseModes      []telegram.ParseMode
 	markups         []*telegram.InlineKeyboardMarkup
 	callbackAnswers []string
+}
+
+func (f *fakeTelegram) GetMe(context.Context) (telegram.User, error) {
+	return telegram.User{ID: 99, IsBot: true, Username: "assistant_bot"}, nil
 }
 
 func (f *fakeTelegram) GetUpdates(context.Context, int64, int) ([]telegram.Update, error) {
@@ -300,9 +397,26 @@ func newMemoryRepositories() *memoryRepositories {
 
 func (r *memoryRepositories) Connect(_ context.Context, key model.TopicKey) (model.Topic, error) {
 	if topic, ok := r.topics[key]; ok {
+		topic.Mode = model.TopicModeConnected
+		r.topics[key] = topic
 		return topic, nil
 	}
-	topic := model.Topic{ChatID: key.ChatID, ThreadID: key.ThreadID, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	topic := model.Topic{
+		ChatID: key.ChatID, ThreadID: key.ThreadID, Mode: model.TopicModeConnected,
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
+	r.topics[key] = topic
+	return topic, nil
+}
+
+func (r *memoryRepositories) ConnectMention(_ context.Context, key model.TopicKey) (model.Topic, error) {
+	if topic, ok := r.topics[key]; ok {
+		return topic, nil
+	}
+	topic := model.Topic{
+		ChatID: key.ChatID, ThreadID: key.ThreadID, Mode: model.TopicModeMentionsOnly,
+		CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
 	r.topics[key] = topic
 	return topic, nil
 }

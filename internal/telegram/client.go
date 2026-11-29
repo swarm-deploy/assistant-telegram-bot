@@ -37,12 +37,21 @@ type Update struct {
 
 // Message is a Telegram message relevant to the bot.
 type Message struct {
-	MessageID       int64  `json:"message_id"`
-	MessageThreadID int64  `json:"message_thread_id,omitempty"`
-	From            *User  `json:"from,omitempty"`
-	SenderChat      *Chat  `json:"sender_chat,omitempty"`
-	Chat            Chat   `json:"chat"`
-	Text            string `json:"text,omitempty"`
+	MessageID       int64           `json:"message_id"`
+	MessageThreadID int64           `json:"message_thread_id,omitempty"`
+	From            *User           `json:"from,omitempty"`
+	SenderChat      *Chat           `json:"sender_chat,omitempty"`
+	Chat            Chat            `json:"chat"`
+	Text            string          `json:"text,omitempty"`
+	Entities        []MessageEntity `json:"entities,omitempty"`
+}
+
+// MessageEntity describes a special text range using Telegram's UTF-16 offsets.
+type MessageEntity struct {
+	Type   string `json:"type"`
+	Offset int    `json:"offset"`
+	Length int    `json:"length"`
+	User   *User  `json:"user,omitempty"`
 }
 
 // User identifies a Telegram user.
@@ -104,6 +113,15 @@ func NewClient(baseURL, token string, httpClient *http.Client) *Client {
 		http:     httpClient,
 		tracer:   otel.Tracer(tracerName),
 	}
+}
+
+// GetMe returns the authenticated bot identity.
+func (c *Client) GetMe(ctx context.Context) (User, error) {
+	var user User
+	if err := c.call(ctx, "getMe", struct{}{}, &user); err != nil {
+		return User{}, err
+	}
+	return user, nil
 }
 
 // GetUpdates waits for the next batch of message and callback updates.
