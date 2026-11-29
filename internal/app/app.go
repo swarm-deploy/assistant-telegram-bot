@@ -35,7 +35,7 @@ const (
 // Telegram describes the Bot API operations used by the application.
 type Telegram interface {
 	GetUpdates(ctx context.Context, offset int64, timeoutSeconds int) ([]telegram.Update, error)
-	SendMessage(ctx context.Context, chatID, threadID int64, text string, markup *telegram.InlineKeyboardMarkup) (telegram.Message, error)
+	SendMessage(ctx context.Context, chatID, threadID int64, text string, parseMode telegram.ParseMode, markup *telegram.InlineKeyboardMarkup) (telegram.Message, error)
 	SendTyping(ctx context.Context, chatID, threadID int64) error
 	AnswerCallbackQuery(ctx context.Context, id, text string) error
 }
@@ -251,7 +251,7 @@ func (a *App) processPrompt(ctx context.Context, topic model.Topic, prompt, logi
 	if answer == "" {
 		answer = "Choose an option:"
 	}
-	if err = a.sendChunks(ctx, key, answer, markup); err != nil {
+	if err = a.sendMarkdownChunks(ctx, key, answer, markup); err != nil {
 		a.fail(ctx, span, key, "failed to send assistant answer", err)
 	}
 }
@@ -358,7 +358,37 @@ func (a *App) sendChunks(ctx context.Context, key model.TopicKey, text string, m
 		if index == len(chunks)-1 {
 			chunkMarkup = markup
 		}
-		if _, err := a.telegram.SendMessage(ctx, key.ChatID, key.ThreadID, chunk, chunkMarkup); err != nil {
+		if _, err := a.telegram.SendMessage(ctx, key.ChatID, key.ThreadID, chunk, "", chunkMarkup); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *App) sendMarkdownChunks(
+	ctx context.Context,
+	key model.TopicKey,
+	text string,
+	markup *telegram.InlineKeyboardMarkup,
+) error {
+	chunks := splitText(text, telegramMessageLimit)
+	for index, chunk := range chunks {
+		formatted, err := telegram.MarkdownToHTML(chunk)
+		if err != nil {
+			return fmt.Errorf("format assistant answer: %w", err)
+		}
+		var chunkMarkup *telegram.InlineKeyboardMarkup
+		if index == len(chunks)-1 {
+			chunkMarkup = markup
+		}
+		if _, err = a.telegram.SendMessage(
+			ctx,
+			key.ChatID,
+			key.ThreadID,
+			formatted,
+			telegram.ParseModeHTML,
+			chunkMarkup,
+		); err != nil {
 			return err
 		}
 	}

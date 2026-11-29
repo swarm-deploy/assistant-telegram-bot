@@ -95,6 +95,9 @@ func TestTopicConversationLifecycle(t *testing.T) {
 	if len(telegramClient.messages) < 4 {
 		t.Fatalf("Telegram messages = %#v", telegramClient.messages)
 	}
+	if telegramClient.parseModes[1] != telegram.ParseModeHTML {
+		t.Fatalf("assistant answer parse mode = %q", telegramClient.parseModes[1])
+	}
 }
 
 func TestTelegramLogin(t *testing.T) {
@@ -125,8 +128,9 @@ func TestTelegramLogin(t *testing.T) {
 }
 
 type fakeTelegram struct {
-	mu       sync.Mutex
-	messages []string
+	mu         sync.Mutex
+	messages   []string
+	parseModes []telegram.ParseMode
 }
 
 func (f *fakeTelegram) GetUpdates(context.Context, int64, int) ([]telegram.Update, error) {
@@ -137,11 +141,13 @@ func (f *fakeTelegram) SendMessage(
 	_ context.Context,
 	_, _ int64,
 	text string,
+	parseMode telegram.ParseMode,
 	_ *telegram.InlineKeyboardMarkup,
 ) (telegram.Message, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.messages = append(f.messages, text)
+	f.parseModes = append(f.parseModes, parseMode)
 	return telegram.Message{}, nil
 }
 

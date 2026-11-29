@@ -2,11 +2,42 @@ package telegram
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+func TestSendMessageUsesHTMLParseMode(t *testing.T) {
+	t.Parallel()
+	type requestBody struct {
+		ChatID    int64     `json:"chat_id"`
+		ThreadID  int64     `json:"message_thread_id"`
+		Text      string    `json:"text"`
+		ParseMode ParseMode `json:"parse_mode"`
+	}
+	received := make(chan requestBody, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		var body requestBody
+		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		received <- body
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(`{"ok":true,"result":{"message_id":3,"chat":{"id":-1001,"type":"supergroup"}}}`))
+	}))
+	defer server.Close()
+
+	client := NewClient(server.URL, "token", server.Client())
+	if _, err := client.SendMessage(context.Background(), -1001, 42, "<b>done</b>", ParseModeHTML, nil); err != nil {
+		t.Fatalf("SendMessage() error = %v", err)
+	}
+	body := <-received
+	if body.ChatID != -1001 || body.ThreadID != 42 || body.Text != "<b>done</b>" || body.ParseMode != ParseModeHTML {
+		t.Fatalf("sendMessage body = %#v", body)
+	}
+}
 
 func TestGetUpdates(t *testing.T) {
 	t.Parallel()
