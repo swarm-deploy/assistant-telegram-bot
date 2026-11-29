@@ -14,6 +14,7 @@ func TestLoad(t *testing.T) {
 	contents := []byte(`
 telegram:
   tokenPath: /run/secrets/telegram-token
+  socks5ProxyPath: /run/secrets/telegram-socks5-proxy
   allowedChatIds: [-100123]
   pollTimeout: 20s
 swarmDeploy:
@@ -43,6 +44,9 @@ tracing:
 	}
 	if cfg.Telegram.PollTimeout != 20*time.Second {
 		t.Fatalf("PollTimeout = %s", cfg.Telegram.PollTimeout)
+	}
+	if cfg.Telegram.SOCKS5ProxyPath != "/run/secrets/telegram-socks5-proxy" {
+		t.Fatalf("SOCKS5ProxyPath = %q", cfg.Telegram.SOCKS5ProxyPath)
 	}
 	if cfg.SwarmDeploy.RequestTimeout != defaultRequestTimeout {
 		t.Fatalf("RequestTimeout = %s", cfg.SwarmDeploy.RequestTimeout)
@@ -100,5 +104,47 @@ unexpected: true
 	}
 	if _, err := Load(path); err == nil {
 		t.Fatal("Load() error = nil")
+	}
+}
+
+func TestReadTelegramSOCKS5Proxy(t *testing.T) {
+	t.Parallel()
+	directory := t.TempDir()
+	proxyPath := filepath.Join(directory, "telegram-socks5-proxy")
+	if err := os.WriteFile(proxyPath, []byte("  socks5://user:password@proxy.example:1080\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := Config{Telegram: TelegramConfig{SOCKS5ProxyPath: proxyPath}}
+	proxyURL, err := cfg.ReadTelegramSOCKS5Proxy()
+	if err != nil {
+		t.Fatalf("ReadTelegramSOCKS5Proxy() error = %v", err)
+	}
+	if proxyURL != "socks5://user:password@proxy.example:1080" {
+		t.Fatalf("ReadTelegramSOCKS5Proxy() = %q", proxyURL)
+	}
+}
+
+func TestReadTelegramSOCKS5ProxyIsOptional(t *testing.T) {
+	t.Parallel()
+	proxyURL, err := (Config{}).ReadTelegramSOCKS5Proxy()
+	if err != nil {
+		t.Fatalf("ReadTelegramSOCKS5Proxy() error = %v", err)
+	}
+	if proxyURL != "" {
+		t.Fatalf("ReadTelegramSOCKS5Proxy() = %q", proxyURL)
+	}
+}
+
+func TestReadTelegramSOCKS5ProxyRejectsEmptySecret(t *testing.T) {
+	t.Parallel()
+	proxyPath := filepath.Join(t.TempDir(), "telegram-socks5-proxy")
+	if err := os.WriteFile(proxyPath, []byte(" \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := Config{Telegram: TelegramConfig{SOCKS5ProxyPath: proxyPath}}
+	if _, err := cfg.ReadTelegramSOCKS5Proxy(); err == nil {
+		t.Fatal("ReadTelegramSOCKS5Proxy() error = nil")
 	}
 }

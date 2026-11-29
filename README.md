@@ -40,6 +40,8 @@ Copy [`config.example.yaml`](config.example.yaml) to `config.yaml` and adjust it
 ```yaml
 telegram:
   tokenPath: /run/secrets/telegram-bot-token
+  # Optional; the secret contains socks5://[username:password@]host:port.
+  # socks5ProxyPath: /run/secrets/telegram-socks5-proxy
   allowedChatIds: [-1001234567890]
   pollTimeout: 30s
 
@@ -92,6 +94,19 @@ Configure either `basicAuth` or `authProxy`, not both. Direct auth proxy header 
 
 The YAML decoder rejects unknown fields to catch configuration typos at startup.
 
+To route Telegram Bot API requests through SOCKS5, store the complete proxy URL in a secret file and reference only its path from YAML:
+
+```bash
+printf '%s' 'socks5://username:password@proxy.example:1080' > telegram-socks5-proxy
+```
+
+```yaml
+telegram:
+  socks5ProxyPath: /run/secrets/telegram-socks5-proxy
+```
+
+Only Telegram traffic uses this proxy. Requests to swarm-deploy remain on their direct internal connection.
+
 ## Run locally
 
 Requirements: Go 1.27 or newer and a reachable swarm-deploy instance with the assistant enabled.
@@ -119,6 +134,8 @@ docker run --rm \
   assistant-telegram-bot:local
 ```
 
+When SOCKS5 is configured, also mount `telegram-socks5-proxy` read-only at the path specified by `telegram.socks5ProxyPath`.
+
 ## Docker Swarm
 
 Create a dedicated internal overlay network shared only by swarm-deploy and the bot:
@@ -126,10 +143,14 @@ Create a dedicated internal overlay network shared only by swarm-deploy and the 
 ```bash
 docker network create --driver overlay --internal assistant-backplane
 printf '%s' "$TELEGRAM_BOT_TOKEN" | docker secret create telegram-bot-token -
+# Optional:
+printf '%s' "$TELEGRAM_SOCKS5_PROXY_URL" | docker secret create telegram-socks5-proxy -
 docker node update --label-add assistant-telegram-bot.data=true <node>
 ```
 
-Attach the swarm-deploy service to `assistant-backplane`. The bot must also have a regular egress network so it can reach `api.telegram.org`; the example stack already defines one.
+When using the optional proxy, attach `telegram-socks5-proxy` to the service in the stack file and set `telegram.socks5ProxyPath` to `/run/secrets/telegram-socks5-proxy`.
+
+Attach the swarm-deploy service to `assistant-backplane`. The bot must also have a regular egress network so it can reach either `api.telegram.org` directly or the configured SOCKS5 proxy; the example stack already defines one.
 
 Then create `config.yaml` next to the deployment command and deploy:
 
@@ -167,6 +188,7 @@ Trace context is propagated to swarm-deploy through the HTTP client.
 - Only groups listed in `telegram.allowedChatIds` can connect topics.
 - Bot and swarm-deploy should communicate over a dedicated overlay network.
 - The bot token and optional swarm-deploy password are read from files intended for Docker Secrets.
+- The optional Telegram SOCKS5 URL, including credentials, is read from a file intended for Docker Secrets.
 - With auth proxy authentication, each request is attributed to `telegram:<numeric-user-id>`.
 - `assistant.readOnly: true` disables writable assistant tools for newly created chats.
 - The current swarm-deploy Assistant API shares its HTTP listener with the rest of the Web API. The dedicated network limits clients but does not provide endpoint-level authorization; treat the bot container as a trusted service.

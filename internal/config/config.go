@@ -33,11 +33,12 @@ type Config struct {
 
 // TelegramConfig configures Telegram Bot API access and the allowed groups.
 type TelegramConfig struct {
-	TokenPath      string        `yaml:"tokenPath"`
-	APIBaseURL     string        `yaml:"apiBaseUrl"`
-	AllowedChatIDs []int64       `yaml:"allowedChatIds"`
-	PollTimeout    time.Duration `yaml:"-"`
-	PollTimeoutRaw string        `yaml:"pollTimeout"`
+	TokenPath       string        `yaml:"tokenPath"`
+	SOCKS5ProxyPath string        `yaml:"socks5ProxyPath"`
+	APIBaseURL      string        `yaml:"apiBaseUrl"`
+	AllowedChatIDs  []int64       `yaml:"allowedChatIds"`
+	PollTimeout     time.Duration `yaml:"-"`
+	PollTimeoutRaw  string        `yaml:"pollTimeout"`
 }
 
 // SwarmDeployConfig configures the swarm-deploy Assistant API client.
@@ -226,4 +227,20 @@ func (c Config) ReadTelegramToken() (string, error) {
 		return "", errors.New("telegram token file is empty")
 	}
 	return token, nil
+}
+
+// ReadTelegramSOCKS5Proxy loads the optional SOCKS5 proxy URL from a secret file.
+func (c Config) ReadTelegramSOCKS5Proxy() (string, error) {
+	if strings.TrimSpace(c.Telegram.SOCKS5ProxyPath) == "" {
+		return "", nil
+	}
+	contents, err := os.ReadFile(filepath.Clean(c.Telegram.SOCKS5ProxyPath))
+	if err != nil {
+		return "", fmt.Errorf("read Telegram SOCKS5 proxy: %w", err)
+	}
+	proxyURL := strings.TrimSpace(string(contents))
+	if proxyURL == "" {
+		return "", errors.New("telegram SOCKS5 proxy file is empty")
+	}
+	return proxyURL, nil
 }
