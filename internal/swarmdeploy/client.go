@@ -20,20 +20,23 @@ import (
 )
 
 const (
-	assistantChatPath = "/api/v1/assistant/chat"
-	waitTimeoutMS     = 30_000
-	retryDelay        = time.Second
-	maxErrorBodyBytes = 64 * 1024
-	tracerName        = "github.com/swarm-deploy/assistant-telegram-bot/internal/swarmdeploy"
+	assistantChatPath  = "/api/v1/assistant/chat"
+	assistantChatsPath = "/api/v1/assistant/chats"
+	waitTimeoutMS      = 30_000
+	retryDelay         = time.Second
+	maxErrorBodyBytes  = 64 * 1024
+	maxChatsBodyBytes  = 4 * 1024 * 1024
+	tracerName         = "github.com/swarm-deploy/assistant-telegram-bot/internal/swarmdeploy"
 )
 
 // Client calls the swarm-deploy Assistant API.
 type Client struct {
-	endpoint string
-	http     *http.Client
-	maxWait  time.Duration
-	auth     Authentication
-	tracer   trace.Tracer
+	chatEndpoint  string
+	chatsEndpoint string
+	http          *http.Client
+	maxWait       time.Duration
+	auth          Authentication
+	tracer        trace.Tracer
 }
 
 // Authentication configures one supported swarm-deploy authentication strategy.
@@ -62,6 +65,18 @@ type Response struct {
 	Activity       []string   `json:"activity"`
 	Selection      *Selection `json:"selection"`
 	Artifacts      []Artifact `json:"artifacts"`
+}
+
+// ChatSummary describes one persisted assistant chat available for resuming.
+type ChatSummary struct {
+	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	UpdatedAt time.Time `json:"updated_at"`
+	ReadOnly  bool      `json:"read_only"`
+}
+
+type chatsResponse struct {
+	Chats []ChatSummary `json:"chats"`
 }
 
 // Selection contains structured assistant reply options.
@@ -93,13 +108,44 @@ type chatRequest struct {
 
 // NewClient constructs an Assistant API client.
 func NewClient(baseURL string, httpClient *http.Client, maxWait time.Duration, auth Authentication) *Client {
+	baseURL = strings.TrimRight(baseURL, "/")
 	return &Client{
-		endpoint: strings.TrimRight(baseURL, "/") + assistantChatPath,
-		http:     httpClient,
-		maxWait:  maxWait,
-		auth:     auth,
-		tracer:   otel.Tracer(tracerName),
+		chatEndpoint:  baseURL + assistantChatPath,
+		chatsEndpoint: baseURL + assistantChatsPath,
+		http:          httpClient,
+		maxWait:       maxWait,
+		auth:          auth,
+		tracer:        otel.Tracer(tracerName),
 	}
+}
+
+// ListChats returns persisted chats ordered by latest activity.
+func (c *Client) ListChats(ctx context.Context, login string) ([]ChatSummary, error) {
+	ctx, span := c.tracer.Start(ctx, "Assistant.ListChats")
+	defer span.End()
+	if err := c.requireLogin(login); err != nil {
+		return nil, record(span, err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.chatsEndpoint, nil)
+	if err != nil {
+		return nil, record(span, fmt.Errorf("create assistant chats request: %w", err))
+	}
+	c.authenticate(req, login)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, record(span, fmt.Errorf("list assistant chats: %w", err))
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		contents, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
+		return nil, record(span, &HTTPError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(contents))})
+	}
+	var response chatsResponse
+	if err = json.NewDecoder(io.LimitReader(resp.Body, maxChatsBodyBytes)).Decode(&response); err != nil {
+		return nil, record(span, fmt.Errorf("decode assistant chats response: %w", err))
+	}
+	return response.Chats, nil
 }
 
 // Chat sends a message and polls until swarm-deploy returns a terminal response.
@@ -111,8 +157,8 @@ func (c *Client) Chat(ctx context.Context, input Input) (Response, error) {
 	if input.ConversationID != "" {
 		span.SetAttributes(attribute.String("gen_ai.conversation.id", input.ConversationID))
 	}
-	if c.auth.AuthProxyLoginHeader != "" && strings.TrimSpace(input.Login) == "" {
-		return Response{}, record(span, errors.New("auth proxy login is required"))
+	if err := c.requireLogin(input.Login); err != nil {
+		return Response{}, record(span, err)
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, c.maxWait)
@@ -170,17 +216,12 @@ func (c *Client) send(ctx context.Context, payload chatRequest, login string) (R
 	if err != nil {
 		return Response{}, fmt.Errorf("encode assistant request: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.chatEndpoint, bytes.NewReader(body))
 	if err != nil {
 		return Response{}, fmt.Errorf("create assistant request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if c.auth.BasicUsername != "" {
-		req.SetBasicAuth(c.auth.BasicUsername, c.auth.BasicPassword)
-	}
-	if c.auth.AuthProxyLoginHeader != "" {
-		req.Header.Set(c.auth.AuthProxyLoginHeader, login)
-	}
+	c.authenticate(req, login)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return Response{}, fmt.Errorf("call assistant API: %w", err)
@@ -195,6 +236,22 @@ func (c *Client) send(ctx context.Context, payload chatRequest, login string) (R
 		return Response{}, fmt.Errorf("decode assistant response: %w", err)
 	}
 	return response, nil
+}
+
+func (c *Client) requireLogin(login string) error {
+	if c.auth.AuthProxyLoginHeader != "" && strings.TrimSpace(login) == "" {
+		return errors.New("auth proxy login is required")
+	}
+	return nil
+}
+
+func (c *Client) authenticate(req *http.Request, login string) {
+	if c.auth.BasicUsername != "" {
+		req.SetBasicAuth(c.auth.BasicUsername, c.auth.BasicPassword)
+	}
+	if c.auth.AuthProxyLoginHeader != "" {
+		req.Header.Set(c.auth.AuthProxyLoginHeader, login)
+	}
 }
 
 // HTTPError describes a non-success response from swarm-deploy.

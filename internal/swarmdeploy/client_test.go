@@ -83,3 +83,29 @@ func TestClientChatRequiresAuthProxyLogin(t *testing.T) {
 		t.Fatal("Chat() error = nil")
 	}
 }
+
+func TestClientListChats(t *testing.T) {
+	t.Parallel()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Method != http.MethodGet || request.URL.Path != assistantChatsPath {
+			t.Errorf("request = %s %s", request.Method, request.URL.Path)
+		}
+		if login := request.Header.Get("X-Forwarded-User"); login != "telegram:42" {
+			t.Errorf("login = %q", login)
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(`{"chats":[{"id":"chat-1","title":"First chat","updated_at":"2026-11-29T20:00:00Z","read_only":true}]}`))
+	}))
+	defer server.Close()
+
+	client := NewClient(server.URL, server.Client(), time.Second, Authentication{
+		AuthProxyLoginHeader: "X-Forwarded-User",
+	})
+	chats, err := client.ListChats(context.Background(), "telegram:42")
+	if err != nil {
+		t.Fatalf("ListChats() error = %v", err)
+	}
+	if len(chats) != 1 || chats[0].ID != "chat-1" || chats[0].Title != "First chat" || !chats[0].ReadOnly {
+		t.Fatalf("ListChats() = %#v", chats)
+	}
+}

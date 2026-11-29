@@ -15,6 +15,7 @@ flowchart LR
 - `/connect` connects the current Telegram forum topic.
 - Every subsequent text message in that topic is sent to the same swarm-deploy assistant chat without mentions or replies.
 - `/new` starts a new assistant chat for the next message. Previous chats remain in the common swarm-deploy history.
+- `/resume` shows up to 10 recent previous chats and resumes the selected chat in the current topic.
 - `/disconnect` stops handling messages from the topic.
 - Assistant chats expire after `assistant.chatTTL` of inactivity. The next message starts a new chat while the topic remains connected.
 - Messages are processed sequentially within a topic and concurrently across different topics.

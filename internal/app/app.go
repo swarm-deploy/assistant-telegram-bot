@@ -27,6 +27,8 @@ import (
 const (
 	telegramMessageLimit = 3900
 	selectionTTL         = 24 * time.Hour
+	resumeChatLimit      = 10
+	resumeTitleLimit     = 56
 	typingRefresh        = 4 * time.Second
 	pollRetryDelay       = time.Second
 	tracerName           = "github.com/swarm-deploy/assistant-telegram-bot/internal/app"
@@ -43,6 +45,7 @@ type Telegram interface {
 // Assistant describes the swarm-deploy Assistant API operation used by the application.
 type Assistant interface {
 	Chat(ctx context.Context, input swarmdeploy.Input) (swarmdeploy.Response, error)
+	ListChats(ctx context.Context, login string) ([]swarmdeploy.ChatSummary, error)
 }
 
 // Config contains application behavior that has already been parsed and validated.
@@ -195,6 +198,8 @@ func (a *App) handleCommand(ctx context.Context, message telegram.Message, comma
 			return
 		}
 		a.send(ctx, key, "The next message will start a new assistant chat.", nil)
+	case "resume":
+		a.offerChats(ctx, message, key)
 	case "disconnect":
 		if err := a.topics.Disconnect(ctx, key); err != nil && !errors.Is(err, repository.ErrNotFound) {
 			a.sendError(ctx, key, "Failed to disconnect this topic.", err)
@@ -205,6 +210,7 @@ func (a *App) handleCommand(ctx context.Context, message telegram.Message, comma
 		a.send(ctx, key, strings.Join([]string{
 			"/connect — connect this topic",
 			"/new — start a new assistant chat",
+			"/resume — resume a previous assistant chat",
 			"/disconnect — disconnect this topic",
 			"/help — show available commands",
 		}, "\n"), nil)
@@ -270,6 +276,10 @@ func (a *App) handleCallback(ctx context.Context, callback telegram.CallbackQuer
 		return
 	}
 	key := model.TopicKey{ChatID: callback.Message.Chat.ID, ThreadID: callback.Message.MessageThreadID}
+	if strings.HasPrefix(callback.Data, "r:") {
+		a.handleResumeCallback(ctx, callback, key)
+		return
+	}
 	if !strings.HasPrefix(callback.Data, "s:") {
 		_ = a.telegram.AnswerCallbackQuery(ctx, callback.ID, "Unknown action")
 		return
@@ -293,6 +303,84 @@ func (a *App) handleCallback(ctx context.Context, callback telegram.CallbackQuer
 		a.logger.WarnContext(ctx, "failed to acknowledge Telegram callback", slogx.Error(err))
 	}
 	a.processPrompt(ctx, topic, selection.Value, telegramLogin(&callback.From, nil, key.ChatID))
+}
+
+func (a *App) offerChats(ctx context.Context, message telegram.Message, key model.TopicKey) {
+	topic, found, err := a.topics.Find(ctx, key)
+	if err != nil {
+		a.sendError(ctx, key, "Failed to read this topic.", err)
+		return
+	}
+	if !found {
+		a.send(ctx, key, "Connect this topic first with /connect.", nil)
+		return
+	}
+
+	login := telegramLogin(message.From, message.SenderChat, message.Chat.ID)
+	chats, err := a.assistant.ListChats(ctx, login)
+	if err != nil {
+		a.sendError(ctx, key, "Failed to load assistant chats.", err)
+		return
+	}
+
+	rows := make([][]telegram.InlineKeyboardButton, 0, min(len(chats), resumeChatLimit))
+	for _, chat := range chats {
+		if chat.ID == "" || chat.ID == topic.ConversationID {
+			continue
+		}
+		id, idErr := shortID()
+		if idErr != nil {
+			a.logger.ErrorContext(ctx, "failed to create resume selection ID", slogx.Error(idErr))
+			continue
+		}
+		selection := model.Selection{
+			ID: id, ChatID: key.ChatID, ThreadID: key.ThreadID,
+			ConversationID: topic.ConversationID, Value: chat.ID,
+			CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(selectionTTL),
+		}
+		if err = a.selections.Save(ctx, selection); err != nil {
+			a.logger.ErrorContext(ctx, "failed to save resume selection", slogx.Error(err))
+			continue
+		}
+		rows = append(rows, []telegram.InlineKeyboardButton{{
+			Text: chatTitle(chat), CallbackData: "r:" + id,
+		}})
+		if len(rows) == resumeChatLimit {
+			break
+		}
+	}
+	if len(rows) == 0 {
+		a.send(ctx, key, "No previous assistant chats are available to resume.", nil)
+		return
+	}
+	a.send(ctx, key, "Choose an assistant chat to resume:", &telegram.InlineKeyboardMarkup{InlineKeyboard: rows})
+}
+
+func (a *App) handleResumeCallback(ctx context.Context, callback telegram.CallbackQuery, key model.TopicKey) {
+	selection, found, err := a.selections.Consume(ctx, strings.TrimPrefix(callback.Data, "r:"))
+	if err != nil {
+		a.logger.ErrorContext(ctx, "failed to consume resume selection", slogx.Error(err))
+		_ = a.telegram.AnswerCallbackQuery(ctx, callback.ID, "Selection failed")
+		return
+	}
+	if !found || selection.ChatID != key.ChatID || selection.ThreadID != key.ThreadID {
+		_ = a.telegram.AnswerCallbackQuery(ctx, callback.ID, "This chat selection has expired")
+		return
+	}
+	topic, topicFound, err := a.topics.Find(ctx, key)
+	if err != nil || !topicFound || topic.ConversationID != selection.ConversationID {
+		_ = a.telegram.AnswerCallbackQuery(ctx, callback.ID, "The active chat has already changed")
+		return
+	}
+	if err = a.topics.SetConversation(ctx, key, selection.Value); err != nil {
+		a.logger.ErrorContext(ctx, "failed to resume assistant chat", slogx.Error(err))
+		_ = a.telegram.AnswerCallbackQuery(ctx, callback.ID, "Failed to resume chat")
+		return
+	}
+	if err = a.telegram.AnswerCallbackQuery(ctx, callback.ID, "Chat resumed"); err != nil {
+		a.logger.WarnContext(ctx, "failed to acknowledge Telegram callback", slogx.Error(err))
+	}
+	a.send(ctx, key, "The selected assistant chat is now active.", nil)
 }
 
 func (a *App) buildMarkup(ctx context.Context, topic model.Topic, response swarmdeploy.Response) *telegram.InlineKeyboardMarkup {
@@ -448,11 +536,23 @@ func parseCommand(text string) (string, bool) {
 	word = strings.TrimPrefix(word, "/")
 	word, _, _ = strings.Cut(word, "@")
 	switch strings.ToLower(word) {
-	case "connect", "new", "disconnect", "help", "start":
+	case "connect", "new", "resume", "disconnect", "help", "start":
 		return strings.ToLower(word), true
 	default:
 		return "", true
 	}
+}
+
+func chatTitle(chat swarmdeploy.ChatSummary) string {
+	title := strings.TrimSpace(chat.Title)
+	if title == "" {
+		title = "Chat " + chat.ID
+	}
+	runes := []rune(title)
+	if len(runes) <= resumeTitleLimit {
+		return title
+	}
+	return strings.TrimSpace(string(runes[:resumeTitleLimit-1])) + "…"
 }
 
 func splitText(text string, maxRunes int) []string {
