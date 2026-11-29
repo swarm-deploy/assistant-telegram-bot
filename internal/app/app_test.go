@@ -48,6 +48,47 @@ func TestSplitText(t *testing.T) {
 	}
 }
 
+func TestMessageTopicKey(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name    string
+		message telegram.Message
+		want    model.TopicKey
+		ok      bool
+	}{
+		{
+			name: "general forum topic",
+			message: telegram.Message{
+				Chat: telegram.Chat{ID: -1001, Type: "supergroup", IsForum: true},
+			},
+			want: model.TopicKey{ChatID: -1001},
+			ok:   true,
+		},
+		{
+			name: "named forum topic",
+			message: telegram.Message{
+				Chat: telegram.Chat{ID: -1001, Type: "supergroup", IsForum: true}, MessageThreadID: 42,
+			},
+			want: model.TopicKey{ChatID: -1001, ThreadID: 42},
+			ok:   true,
+		},
+		{
+			name: "regular group",
+			message: telegram.Message{
+				Chat: telegram.Chat{ID: -1001, Type: "supergroup"},
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			key, ok := messageTopicKey(test.message)
+			if key != test.want || ok != test.ok {
+				t.Fatalf("messageTopicKey() = %#v, %v", key, ok)
+			}
+		})
+	}
+}
+
 func TestStripBotMentionUsesTelegramUTF16Offsets(t *testing.T) {
 	t.Parallel()
 	text := "🚀 @AssistantBot, проверь api"

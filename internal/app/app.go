@@ -142,8 +142,8 @@ func (a *App) dispatch(ctx context.Context, update telegram.Update) {
 		if message.From != nil && message.From.IsBot {
 			return
 		}
-		key := model.TopicKey{ChatID: message.Chat.ID, ThreadID: message.MessageThreadID}
-		if key.ThreadID == 0 {
+		key, ok := messageTopicKey(message)
+		if !ok {
 			return
 		}
 		if !a.dispatcher.enqueue(ctx, key, func(jobCtx context.Context) { a.handleMessage(jobCtx, message) }) {
@@ -162,6 +162,13 @@ func (a *App) dispatch(ctx context.Context, update telegram.Update) {
 				slog.Int64("telegram.chat.id", key.ChatID), slog.Int64("telegram.message_thread.id", key.ThreadID))
 		}
 	}
+}
+
+func messageTopicKey(message telegram.Message) (model.TopicKey, bool) {
+	if !message.Chat.IsForum {
+		return model.TopicKey{}, false
+	}
+	return model.TopicKey{ChatID: message.Chat.ID, ThreadID: message.MessageThreadID}, true
 }
 
 func (a *App) handleMessage(ctx context.Context, message telegram.Message) {
