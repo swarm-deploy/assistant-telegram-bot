@@ -112,7 +112,7 @@ func TestTopicConversationLifecycle(t *testing.T) {
 		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
 	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
 	message := telegram.Message{
-		Chat: telegram.Chat{ID: -1001, IsForum: true}, MessageThreadID: 42,
+		MessageID: 7, Chat: telegram.Chat{ID: -1001, IsForum: true}, MessageThreadID: 42,
 		From: &telegram.User{ID: 12345, Username: "operator"},
 	}
 
@@ -150,6 +150,9 @@ func TestTopicConversationLifecycle(t *testing.T) {
 	}
 	if telegramClient.parseModes[1] != telegram.ParseModeHTML {
 		t.Fatalf("assistant answer parse mode = %q", telegramClient.parseModes[1])
+	}
+	if telegramClient.replyToMessageIDs[1] != message.MessageID {
+		t.Fatalf("assistant answer reply message ID = %d", telegramClient.replyToMessageIDs[1])
 	}
 }
 
@@ -352,7 +355,7 @@ func TestMentionIncludesRepliedAlertContext(t *testing.T) {
 	application.bot = telegram.User{ID: 99, Username: "assistant_bot"}
 
 	application.handleMessage(ctx, telegram.Message{
-		Chat: telegram.Chat{ID: -1001, IsForum: true}, MessageThreadID: 84,
+		MessageID: 17, Chat: telegram.Chat{ID: -1001, IsForum: true}, MessageThreadID: 84,
 		From: &telegram.User{ID: 12345}, Text: "@assistant_bot what happened?",
 		Entities: []telegram.MessageEntity{{Type: "mention", Offset: 0, Length: 14}},
 		ReplyToMessage: &telegram.Message{
@@ -368,6 +371,9 @@ func TestMentionIncludesRepliedAlertContext(t *testing.T) {
 	if !strings.Contains(prompt, "Alert: prod/api has 0/2 replicas") ||
 		!strings.Contains(prompt, "what happened?") || strings.Contains(prompt, "@assistant_bot") {
 		t.Fatalf("assistant prompt = %q", prompt)
+	}
+	if len(telegramClient.replyToMessageIDs) != 1 || telegramClient.replyToMessageIDs[0] != 17 {
+		t.Fatalf("assistant reply message IDs = %#v", telegramClient.replyToMessageIDs)
 	}
 }
 
@@ -442,8 +448,9 @@ type fakeTelegram struct {
 	mu              sync.Mutex
 	messages        []string
 	parseModes      []telegram.ParseMode
-	markups         []*telegram.InlineKeyboardMarkup
-	callbackAnswers []string
+	markups           []*telegram.InlineKeyboardMarkup
+	replyToMessageIDs []int64
+	callbackAnswers   []string
 }
 
 func (f *fakeTelegram) GetMe(context.Context) (telegram.User, error) {
@@ -456,7 +463,7 @@ func (f *fakeTelegram) GetUpdates(context.Context, int64, int) ([]telegram.Updat
 
 func (f *fakeTelegram) SendMessage(
 	_ context.Context,
-	_, _ int64,
+	_, _, replyToMessageID int64,
 	text string,
 	parseMode telegram.ParseMode,
 	markup *telegram.InlineKeyboardMarkup,
@@ -466,6 +473,7 @@ func (f *fakeTelegram) SendMessage(
 	f.messages = append(f.messages, text)
 	f.parseModes = append(f.parseModes, parseMode)
 	f.markups = append(f.markups, markup)
+	f.replyToMessageIDs = append(f.replyToMessageIDs, replyToMessageID)
 	return telegram.Message{}, nil
 }
 
