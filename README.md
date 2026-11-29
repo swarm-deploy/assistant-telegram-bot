@@ -16,6 +16,7 @@ flowchart LR
 - Every subsequent text message in that topic is sent to the same swarm-deploy assistant chat without mentions or replies.
 - `/new` starts a new assistant chat for the next message. Previous chats remain in the common swarm-deploy history.
 - `/disconnect` stops handling messages from the topic.
+- Assistant chats expire after `assistant.chatTTL` of inactivity. The next message starts a new chat while the topic remains connected.
 - Messages are processed sequentially within a topic and concurrently across different topics.
 - Assistant selections are rendered as inline buttons. Pull requests and other artifacts are rendered as URL buttons.
 - `assistant.readOnly` is applied when the bot creates a chat. The mode of an existing chat is immutable, so changing the setting affects new chats only.
@@ -52,6 +53,7 @@ swarmDeploy:
 assistant:
   readOnly: true
   maxWait: 5m
+  chatTTL: 1h
 
 storage:
   path: /var/lib/assistant-telegram-bot/bot.db

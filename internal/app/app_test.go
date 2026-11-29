@@ -56,7 +56,7 @@ func TestTopicConversationLifecycle(t *testing.T) {
 	}}
 	repositories := newMemoryRepositories()
 	application := New(Config{
-		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true,
+		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
 	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
 	message := telegram.Message{
 		Chat: telegram.Chat{ID: -1001, IsForum: true}, MessageThreadID: 42,
@@ -97,6 +97,37 @@ func TestTopicConversationLifecycle(t *testing.T) {
 	}
 	if telegramClient.parseModes[1] != telegram.ParseModeHTML {
 		t.Fatalf("assistant answer parse mode = %q", telegramClient.parseModes[1])
+	}
+}
+
+func TestExpiredConversationStartsNewChat(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	telegramClient := &fakeTelegram{}
+	assistantClient := &fakeAssistant{response: swarmdeploy.Response{
+		Status: "completed", ConversationID: "conversation-2", Answer: "new chat",
+	}}
+	repositories := newMemoryRepositories()
+	key := model.TopicKey{ChatID: -1001, ThreadID: 42}
+	repositories.topics[key] = model.Topic{
+		ChatID: key.ChatID, ThreadID: key.ThreadID, ConversationID: "conversation-1",
+		CreatedAt: time.Now().Add(-2 * time.Hour), UpdatedAt: time.Now().Add(-2 * time.Hour),
+	}
+	application := New(Config{
+		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
+	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
+
+	application.handleMessage(ctx, telegram.Message{
+		Chat: telegram.Chat{ID: key.ChatID, IsForum: true}, MessageThreadID: key.ThreadID,
+		From: &telegram.User{ID: 12345}, Text: "show services",
+	})
+
+	if len(assistantClient.inputs) != 1 || assistantClient.inputs[0].ConversationID != "" {
+		t.Fatalf("assistant inputs = %#v", assistantClient.inputs)
+	}
+	topic, found, err := repositories.Find(ctx, key)
+	if err != nil || !found || topic.ConversationID != "conversation-2" {
+		t.Fatalf("topic = %#v, found %v, error %v", topic, found, err)
 	}
 }
 
@@ -196,6 +227,7 @@ func (r *memoryRepositories) SetConversation(_ context.Context, key model.TopicK
 		return repository.ErrNotFound
 	}
 	topic.ConversationID = id
+	topic.UpdatedAt = time.Now()
 	r.topics[key] = topic
 	return nil
 }

@@ -24,6 +24,7 @@ swarmDeploy:
 assistant:
   readOnly: true
   maxWait: 2m
+  chatTTL: 30m
 storage:
   path: /data/bot.db
 log:
@@ -57,11 +58,36 @@ tracing:
 	if cfg.Assistant.MaxWait != 2*time.Minute {
 		t.Fatalf("MaxWait = %s", cfg.Assistant.MaxWait)
 	}
+	if cfg.Assistant.ChatTTL != 30*time.Minute {
+		t.Fatalf("ChatTTL = %s", cfg.Assistant.ChatTTL)
+	}
 	if !cfg.Assistant.ReadOnly {
 		t.Fatal("ReadOnly = false")
 	}
 	if cfg.Tracing.ServiceName != defaultServiceName {
 		t.Fatalf("ServiceName = %q", cfg.Tracing.ServiceName)
+	}
+}
+
+func TestLoadDefaultsAssistantChatTTL(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	contents := []byte(`
+telegram:
+  tokenPath: token
+  allowedChatIds: [1]
+swarmDeploy:
+  baseUrl: http://swarm-deploy:8080
+`)
+	if err := os.WriteFile(path, contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Assistant.ChatTTL != time.Hour {
+		t.Fatalf("ChatTTL = %s", cfg.Assistant.ChatTTL)
 	}
 }
 

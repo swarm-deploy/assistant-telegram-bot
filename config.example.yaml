@@ -22,6 +22,7 @@ swarmDeploy:
 assistant:
   readOnly: true
   maxWait: 5m
+  chatTTL: 1h
 
 storage:
   path: /var/lib/assistant-telegram-bot/bot.db

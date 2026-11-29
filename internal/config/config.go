@@ -18,6 +18,7 @@ const (
 	defaultPollTimeout      = 30 * time.Second
 	defaultRequestTimeout   = 35 * time.Second
 	defaultAssistantMaxWait = 5 * time.Minute
+	defaultAssistantChatTTL = time.Hour
 	defaultServiceName      = "assistant-telegram-bot"
 )
 
@@ -66,6 +67,8 @@ type AssistantConfig struct {
 	ReadOnly   bool          `yaml:"readOnly"`
 	MaxWait    time.Duration `yaml:"-"`
 	MaxWaitRaw string        `yaml:"maxWait"`
+	ChatTTL    time.Duration `yaml:"-"`
+	ChatTTLRaw string        `yaml:"chatTTL"`
 }
 
 // StorageConfig configures SQLite persistence.
@@ -142,6 +145,10 @@ func (c *Config) parseDurations() error {
 	if err != nil {
 		return fmt.Errorf("assistant.maxWait: %w", err)
 	}
+	c.Assistant.ChatTTL, err = parseDuration(c.Assistant.ChatTTLRaw, defaultAssistantChatTTL)
+	if err != nil {
+		return fmt.Errorf("assistant.chatTTL: %w", err)
+	}
 	return nil
 }
 
@@ -190,6 +197,9 @@ func (c Config) validate() error {
 	}
 	if c.Assistant.MaxWait <= 0 {
 		errs = append(errs, errors.New("assistant.maxWait must be positive"))
+	}
+	if c.Assistant.ChatTTL <= 0 {
+		errs = append(errs, errors.New("assistant.chatTTL must be positive"))
 	}
 	if format := strings.ToLower(strings.TrimSpace(c.Log.Format)); format != "json" && format != "text" {
 		errs = append(errs, errors.New("log.format must be json or text"))

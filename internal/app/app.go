@@ -50,6 +50,7 @@ type Config struct {
 	AllowedChatIDs []int64
 	PollTimeout    time.Duration
 	ReadOnly       bool
+	ChatTTL        time.Duration
 }
 
 // App connects Telegram forum topics to persisted swarm-deploy assistant conversations.
@@ -217,6 +218,14 @@ func (a *App) processPrompt(ctx context.Context, topic model.Topic, prompt, logi
 	))
 	defer span.End()
 	key := model.TopicKey{ChatID: topic.ChatID, ThreadID: topic.ThreadID}
+	if topic.ConversationID != "" && time.Since(topic.UpdatedAt) >= a.config.ChatTTL {
+		if err := a.topics.ResetConversation(ctx, key); err != nil {
+			a.fail(ctx, span, key, "failed to expire assistant conversation", err)
+			a.send(ctx, key, "The expired assistant chat could not be reset.", nil)
+			return
+		}
+		topic.ConversationID = ""
+	}
 	stopTyping := a.startTyping(ctx, key)
 	response, err := a.assistant.Chat(ctx, swarmdeploy.Input{
 		ConversationID: topic.ConversationID,
@@ -230,7 +239,7 @@ func (a *App) processPrompt(ctx context.Context, topic model.Topic, prompt, logi
 		a.send(ctx, key, "The swarm-deploy assistant is temporarily unavailable.", nil)
 		return
 	}
-	if response.ConversationID != "" && response.ConversationID != topic.ConversationID {
+	if response.ConversationID != "" {
 		if err = a.topics.SetConversation(ctx, key, response.ConversationID); err != nil {
 			a.fail(ctx, span, key, "failed to persist assistant conversation", err)
 			a.send(ctx, key, "The assistant answered, but its chat could not be saved. Start a new chat with /new.", nil)
