@@ -62,7 +62,15 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	telegramSOCKS5Proxy, err := cfg.ReadTelegramSOCKS5Proxy()
+	if err != nil {
+		return err
+	}
 	swarmDeployPassword, err := cfg.ReadSwarmDeployPassword()
+	if err != nil {
+		return err
+	}
+	telegramTransport, err := telegram.NewTransport(telegramSOCKS5Proxy)
 	if err != nil {
 		return err
 	}
@@ -76,7 +84,10 @@ func run() error {
 		}
 	}()
 
-	telegramHTTP := &http.Client{Timeout: cfg.Telegram.PollTimeout + 10*time.Second}
+	telegramHTTP := &http.Client{
+		Timeout:   cfg.Telegram.PollTimeout + 10*time.Second,
+		Transport: telegramTransport,
+	}
 	telegramClient := telegram.NewClient(cfg.Telegram.APIBaseURL, token, telegramHTTP)
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
@@ -104,6 +115,7 @@ func run() error {
 	logger.InfoContext(ctx, "assistant Telegram bot started",
 		slog.Bool("assistant.read_only", cfg.Assistant.ReadOnly),
 		slog.Int("telegram.allowed_chats", len(cfg.Telegram.AllowedChatIDs)),
+		slog.Bool("telegram.socks5_proxy_enabled", telegramSOCKS5Proxy != ""),
 	)
 	if err = application.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		return err

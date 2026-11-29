@@ -12,6 +12,10 @@ services:
       - source: telegram-bot-token
         target: telegram-bot-token
         mode: 0400
+      # Optional when telegram.socks5ProxyPath is configured:
+      # - source: telegram-socks5-proxy
+      #   target: telegram-socks5-proxy
+      #   mode: 0400
     volumes:
       - assistant-telegram-bot-data:/var/lib/assistant-telegram-bot
     networks:
@@ -34,6 +38,8 @@ configs:
 secrets:
   telegram-bot-token:
     external: true
+  # telegram-socks5-proxy:
+  #   external: true
 
 volumes:
   assistant-telegram-bot-data: {}

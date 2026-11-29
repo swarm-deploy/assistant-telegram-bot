@@ -1,5 +1,7 @@
 telegram:
   tokenPath: /run/secrets/telegram-bot-token
+  # Optional. The secret must contain socks5://[username:password@]host:port.
+  # socks5ProxyPath: /run/secrets/telegram-socks5-proxy
   apiBaseUrl: https://api.telegram.org
   allowedChatIds:
     - -1001234567890
