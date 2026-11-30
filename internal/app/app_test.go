@@ -15,29 +15,6 @@ import (
 	"github.com/swarm-deploy/assistant-telegram-bot/internal/telegram"
 )
 
-func TestParseCommand(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		input  string
-		name   string
-		target string
-		is     bool
-	}{
-		{input: "/connect", name: "connect", is: true},
-		{input: "/new@Assistant_Bot", name: "new", target: "assistant_bot", is: true},
-		{input: "/unknown@other_bot", target: "other_bot", is: true},
-		{input: "show services"},
-		{input: ""},
-		{input: "   "},
-	}
-	for _, test := range tests {
-		command, is := parseCommand(test.input)
-		if command.name != test.name || command.target != test.target || is != test.is {
-			t.Errorf("parseCommand(%q) = %#v, %v", test.input, command, is)
-		}
-	}
-}
-
 func TestSplitText(t *testing.T) {
 	t.Parallel()
 	chunks := splitText("one two three four", 8)

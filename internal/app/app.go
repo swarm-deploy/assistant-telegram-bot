@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cappuccinotm/slogx"
+	"github.com/swarm-deploy/assistant-telegram-bot/internal/app/commands"
 	"github.com/swarm-deploy/assistant-telegram-bot/internal/model"
 	"github.com/swarm-deploy/assistant-telegram-bot/internal/repository"
 	"github.com/swarm-deploy/assistant-telegram-bot/internal/swarmdeploy"
@@ -126,9 +127,9 @@ func (a *App) dispatch(ctx context.Context, update telegram.Update) {
 	case update.Message != nil:
 		message := *update.Message
 		if !a.isAllowed(message.Chat.ID) {
-			if command, ok := parseCommand(strings.TrimSpace(message.Text)); ok &&
-				command.name == "connect" &&
-				(command.target == "" || command.target == normalizeBotUsername(a.handler.bot.Username)) {
+			if command, ok := commands.Parse(strings.TrimSpace(message.Text)); ok &&
+				command.Name == "connect" &&
+				(command.Target == "" || command.Target == commands.NormalizeUsername(a.handler.bot.Username)) {
 				a.logger.WarnContext(ctx, "rejected /connect from a Telegram chat outside the allowlist",
 					slog.Int64("telegram.chat.id", message.Chat.ID))
 			}

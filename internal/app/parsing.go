@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"github.com/swarm-deploy/assistant-telegram-bot/internal/swarmdeploy"
+	"github.com/swarm-deploy/assistant-telegram-bot/internal/app/commands"
 	"github.com/swarm-deploy/assistant-telegram-bot/internal/telegram"
 )
 
@@ -24,22 +24,18 @@ func isReplyToConfiguredBot(message telegram.Message, usernames map[string]struc
 		!message.ReplyToMessage.From.IsBot {
 		return false
 	}
-	_, ok := usernames[normalizeBotUsername(message.ReplyToMessage.From.Username)]
+	_, ok := usernames[commands.NormalizeUsername(message.ReplyToMessage.From.Username)]
 	return ok
 }
 
 func replyBotUsernameSet(usernames []string) map[string]struct{} {
 	result := make(map[string]struct{}, len(usernames))
 	for _, username := range usernames {
-		if normalized := normalizeBotUsername(username); normalized != "" {
+		if normalized := commands.NormalizeUsername(username); normalized != "" {
 			result[normalized] = struct{}{}
 		}
 	}
 	return result
-}
-
-func normalizeBotUsername(username string) string {
-	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(username), "@"))
 }
 
 func withReplyContext(prompt string, reply *telegram.Message, bot telegram.User) string {
@@ -137,33 +133,6 @@ func telegramLogin(user *telegram.User, senderChat *telegram.Chat, fallbackChatI
 	return "telegram:chat:" + strconv.FormatInt(fallbackChatID, 10)
 }
 
-type telegramCommand struct {
-	name   string
-	target string
-}
-
-func parseCommand(text string) (telegramCommand, bool) {
-	fields := strings.Fields(text)
-	if len(fields) == 0 {
-		return telegramCommand{}, false
-	}
-	word := fields[0]
-	if !strings.HasPrefix(word, "/") {
-		return telegramCommand{}, false
-	}
-	word = strings.TrimPrefix(word, "/")
-	word, target, _ := strings.Cut(word, "@")
-	command := telegramCommand{target: normalizeBotUsername(target)}
-	switch strings.ToLower(word) {
-	case "connect", "new", "resume", "disconnect", "help", "start":
-		command.name = strings.ToLower(word)
-	default:
-		// Keep unknown slash commands classified as commands so they are not
-		// forwarded to the assistant as prompts.
-	}
-	return command, true
-}
-
 type textRange struct {
 	start int
 	end   int
@@ -218,18 +187,6 @@ func isMentionSeparator(value uint16) bool {
 	default:
 		return false
 	}
-}
-
-func chatTitle(chat swarmdeploy.ChatSummary) string {
-	title := strings.TrimSpace(chat.Title)
-	if title == "" {
-		title = "Chat " + chat.ID
-	}
-	runes := []rune(title)
-	if len(runes) <= resumeTitleLimit {
-		return title
-	}
-	return strings.TrimSpace(string(runes[:resumeTitleLimit-1])) + "…"
 }
 
 func validHTTPURL(value string) bool {

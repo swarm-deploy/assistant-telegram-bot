@@ -33,7 +33,8 @@ func newMessageSender(telegramClient telegramMessageTransport, logger *slog.Logg
 	return &messageSender{telegram: telegramClient, logger: logger}
 }
 
-func (s *messageSender) send(
+// Send delivers a plain Telegram message.
+func (s *messageSender) Send(
 	ctx context.Context,
 	key model.TopicKey,
 	text string,
