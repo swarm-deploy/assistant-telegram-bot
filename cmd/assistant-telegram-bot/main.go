@@ -85,20 +85,20 @@ func run() error {
 	}()
 
 	telegramHTTP := &http.Client{
-		Timeout:   cfg.Telegram.PollTimeout + 10*time.Second,
+		Timeout:   cfg.Telegram.PollTimeout.Value + 10*time.Second,
 		Transport: telegramTransport,
 	}
 	telegramClient := telegram.NewClient(cfg.Telegram.APIBaseURL, token, telegramHTTP)
 
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	swarmHTTP := &http.Client{
-		Timeout:   cfg.SwarmDeploy.RequestTimeout,
+		Timeout:   cfg.SwarmDeploy.RequestTimeout.Value,
 		Transport: otelhttp.NewTransport(transport),
 	}
 	assistantClient := swarmdeploy.NewClient(
 		cfg.SwarmDeploy.BaseURL,
 		swarmHTTP,
-		cfg.Assistant.MaxWait,
+		cfg.Assistant.MaxWait.Value,
 		swarmdeploy.Authentication{
 			BasicUsername:        cfg.SwarmDeploy.BasicAuth.Username,
 			BasicPassword:        swarmDeployPassword,
@@ -109,14 +109,14 @@ func run() error {
 	application := app.New(app.Config{
 		AllowedChatIDs:      cfg.Telegram.AllowedChatIDs,
 		ReplyToBotUsernames: cfg.Telegram.ReplyToBotUsernames,
-		PollTimeout:         cfg.Telegram.PollTimeout,
+		PollTimeout:         cfg.Telegram.PollTimeout.Value,
 		ReadOnly:            cfg.Assistant.ReadOnly,
-		ChatTTL:             cfg.Assistant.ChatTTL,
+		ChatTTL:             cfg.Assistant.ChatTTL.Value,
 	}, telegramClient, assistantClient, store, store, logger)
 
 	logger.InfoContext(ctx, "assistant Telegram bot started",
 		slog.Bool("assistant.read_only", cfg.Assistant.ReadOnly),
-		slog.Duration("assistant.chat_ttl", cfg.Assistant.ChatTTL),
+		slog.Duration("assistant.chat_ttl", cfg.Assistant.ChatTTL.Value),
 		slog.Int("telegram.allowed_chats", len(cfg.Telegram.AllowedChatIDs)),
 		slog.Int("telegram.reply_to_bots", len(cfg.Telegram.ReplyToBotUsernames)),
 		slog.Bool("telegram.socks5_proxy_enabled", telegramSOCKS5Proxy != ""),

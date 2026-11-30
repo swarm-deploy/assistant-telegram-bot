@@ -44,8 +44,8 @@ tracing:
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if cfg.Telegram.PollTimeout != 20*time.Second {
-		t.Fatalf("PollTimeout = %s", cfg.Telegram.PollTimeout)
+	if cfg.Telegram.PollTimeout.Value != 20*time.Second {
+		t.Fatalf("PollTimeout = %s", cfg.Telegram.PollTimeout.Value)
 	}
 	if cfg.Telegram.SOCKS5ProxyPath != "/run/secrets/telegram-socks5-proxy" {
 		t.Fatalf("SOCKS5ProxyPath = %q", cfg.Telegram.SOCKS5ProxyPath)
@@ -53,17 +53,17 @@ tracing:
 	if len(cfg.Telegram.ReplyToBotUsernames) != 1 || cfg.Telegram.ReplyToBotUsernames[0] != "alerts_bot" {
 		t.Fatalf("ReplyToBotUsernames = %#v", cfg.Telegram.ReplyToBotUsernames)
 	}
-	if cfg.SwarmDeploy.RequestTimeout != defaultRequestTimeout {
-		t.Fatalf("RequestTimeout = %s", cfg.SwarmDeploy.RequestTimeout)
+	if cfg.SwarmDeploy.RequestTimeout.Value != defaultRequestTimeout {
+		t.Fatalf("RequestTimeout = %s", cfg.SwarmDeploy.RequestTimeout.Value)
 	}
 	if cfg.SwarmDeploy.AuthProxy.LoginHeader != "X-Forwarded-User" {
 		t.Fatalf("AuthProxy.LoginHeader = %q", cfg.SwarmDeploy.AuthProxy.LoginHeader)
 	}
-	if cfg.Assistant.MaxWait != 2*time.Minute {
-		t.Fatalf("MaxWait = %s", cfg.Assistant.MaxWait)
+	if cfg.Assistant.MaxWait.Value != 2*time.Minute {
+		t.Fatalf("MaxWait = %s", cfg.Assistant.MaxWait.Value)
 	}
-	if cfg.Assistant.ChatTTL != 30*time.Minute {
-		t.Fatalf("ChatTTL = %s", cfg.Assistant.ChatTTL)
+	if cfg.Assistant.ChatTTL.Value != 30*time.Minute {
+		t.Fatalf("ChatTTL = %s", cfg.Assistant.ChatTTL.Value)
 	}
 	if !cfg.Assistant.ReadOnly {
 		t.Fatal("ReadOnly = false")
@@ -90,8 +90,8 @@ swarmDeploy:
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if cfg.Assistant.ChatTTL != time.Hour {
-		t.Fatalf("ChatTTL = %s", cfg.Assistant.ChatTTL)
+	if cfg.Assistant.ChatTTL.Value != time.Hour {
+		t.Fatalf("ChatTTL = %s", cfg.Assistant.ChatTTL.Value)
 	}
 }
 

@@ -11,7 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"gopkg.in/yaml.v3"
+	"github.com/artarts36/specw"
+	"go.yaml.in/yaml/v3"
 )
 
 const (
@@ -34,22 +35,20 @@ type Config struct {
 
 // TelegramConfig configures Telegram Bot API access and the allowed groups.
 type TelegramConfig struct {
-	TokenPath           string        `yaml:"tokenPath"`
-	SOCKS5ProxyPath     string        `yaml:"socks5ProxyPath"`
-	APIBaseURL          string        `yaml:"apiBaseUrl"`
-	AllowedChatIDs      []int64       `yaml:"allowedChatIds"`
-	ReplyToBotUsernames []string      `yaml:"replyToBotUsernames"`
-	PollTimeout         time.Duration `yaml:"-"`
-	PollTimeoutRaw      string        `yaml:"pollTimeout"`
+	TokenPath           string         `yaml:"tokenPath"`
+	SOCKS5ProxyPath     string         `yaml:"socks5ProxyPath"`
+	APIBaseURL          string         `yaml:"apiBaseUrl"`
+	AllowedChatIDs      []int64        `yaml:"allowedChatIds"`
+	ReplyToBotUsernames []string       `yaml:"replyToBotUsernames"`
+	PollTimeout         specw.Duration `yaml:"pollTimeout"`
 }
 
 // SwarmDeployConfig configures the swarm-deploy Assistant API client.
 type SwarmDeployConfig struct {
-	BaseURL           string          `yaml:"baseUrl"`
-	RequestTimeout    time.Duration   `yaml:"-"`
-	RequestTimeoutRaw string          `yaml:"requestTimeout"`
-	BasicAuth         BasicAuthConfig `yaml:"basicAuth"`
-	AuthProxy         AuthProxyConfig `yaml:"authProxy"`
+	BaseURL        string          `yaml:"baseUrl"`
+	RequestTimeout specw.Duration  `yaml:"requestTimeout"`
+	BasicAuth      BasicAuthConfig `yaml:"basicAuth"`
+	AuthProxy      AuthProxyConfig `yaml:"authProxy"`
 }
 
 // BasicAuthConfig optionally authenticates the bot with swarm-deploy HTTP Basic authentication.
@@ -65,11 +64,9 @@ type AuthProxyConfig struct {
 
 // AssistantConfig configures chat creation and polling behavior.
 type AssistantConfig struct {
-	ReadOnly   bool          `yaml:"readOnly"`
-	MaxWait    time.Duration `yaml:"-"`
-	MaxWaitRaw string        `yaml:"maxWait"`
-	ChatTTL    time.Duration `yaml:"-"`
-	ChatTTLRaw string        `yaml:"chatTTL"`
+	ReadOnly bool           `yaml:"readOnly"`
+	MaxWait  specw.Duration `yaml:"maxWait"`
+	ChatTTL  specw.Duration `yaml:"chatTTL"`
 }
 
 // StorageConfig configures SQLite persistence.
@@ -98,16 +95,24 @@ func Load(path string) (Config, error) {
 		return Config{}, fmt.Errorf("read config: %w", err)
 	}
 
-	var cfg Config
+	cfg := Config{
+		Telegram: TelegramConfig{
+			PollTimeout: specw.Duration{Value: defaultPollTimeout},
+		},
+		SwarmDeploy: SwarmDeployConfig{
+			RequestTimeout: specw.Duration{Value: defaultRequestTimeout},
+		},
+		Assistant: AssistantConfig{
+			MaxWait: specw.Duration{Value: defaultAssistantMaxWait},
+			ChatTTL: specw.Duration{Value: defaultAssistantChatTTL},
+		},
+	}
 	decoder := yaml.NewDecoder(bytes.NewReader(contents))
 	decoder.KnownFields(true)
 	if err = decoder.Decode(&cfg); err != nil {
 		return Config{}, fmt.Errorf("decode config: %w", err)
 	}
 	cfg.applyDefaults()
-	if err = cfg.parseDurations(); err != nil {
-		return Config{}, err
-	}
 	if err = cfg.validate(); err != nil {
 		return Config{}, err
 	}
@@ -132,34 +137,6 @@ func (c *Config) applyDefaults() {
 	}
 }
 
-func (c *Config) parseDurations() error {
-	var err error
-	c.Telegram.PollTimeout, err = parseDuration(c.Telegram.PollTimeoutRaw, defaultPollTimeout)
-	if err != nil {
-		return fmt.Errorf("telegram.pollTimeout: %w", err)
-	}
-	c.SwarmDeploy.RequestTimeout, err = parseDuration(c.SwarmDeploy.RequestTimeoutRaw, defaultRequestTimeout)
-	if err != nil {
-		return fmt.Errorf("swarmDeploy.requestTimeout: %w", err)
-	}
-	c.Assistant.MaxWait, err = parseDuration(c.Assistant.MaxWaitRaw, defaultAssistantMaxWait)
-	if err != nil {
-		return fmt.Errorf("assistant.maxWait: %w", err)
-	}
-	c.Assistant.ChatTTL, err = parseDuration(c.Assistant.ChatTTLRaw, defaultAssistantChatTTL)
-	if err != nil {
-		return fmt.Errorf("assistant.chatTTL: %w", err)
-	}
-	return nil
-}
-
-func parseDuration(value string, fallback time.Duration) (time.Duration, error) {
-	if strings.TrimSpace(value) == "" {
-		return fallback, nil
-	}
-	return time.ParseDuration(value)
-}
-
 func (c Config) validate() error {
 	var errs []error
 	if strings.TrimSpace(c.Telegram.TokenPath) == "" {
@@ -178,10 +155,10 @@ func (c Config) validate() error {
 		(parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		errs = append(errs, errors.New("telegram.apiBaseUrl must be an absolute HTTP URL"))
 	}
-	if c.Telegram.PollTimeout < time.Second || c.Telegram.PollTimeout > 50*time.Second {
+	if c.Telegram.PollTimeout.Value < time.Second || c.Telegram.PollTimeout.Value > 50*time.Second {
 		errs = append(errs, errors.New("telegram.pollTimeout must be between 1s and 50s"))
 	}
-	if c.SwarmDeploy.RequestTimeout <= 0 {
+	if c.SwarmDeploy.RequestTimeout.Value <= 0 {
 		errs = append(errs, errors.New("swarmDeploy.requestTimeout must be positive"))
 	}
 	if (strings.TrimSpace(c.SwarmDeploy.BasicAuth.Username) == "") !=
@@ -196,10 +173,10 @@ func (c Config) validate() error {
 	if basicAuthConfigured && authProxyHeader != "" {
 		errs = append(errs, errors.New("swarmDeploy.basicAuth and authProxy are mutually exclusive"))
 	}
-	if c.Assistant.MaxWait <= 0 {
+	if c.Assistant.MaxWait.Value <= 0 {
 		errs = append(errs, errors.New("assistant.maxWait must be positive"))
 	}
-	if c.Assistant.ChatTTL <= 0 {
+	if c.Assistant.ChatTTL.Value <= 0 {
 		errs = append(errs, errors.New("assistant.chatTTL must be positive"))
 	}
 	if format := strings.ToLower(strings.TrimSpace(c.Log.Format)); format != "json" && format != "text" {
