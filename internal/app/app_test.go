@@ -427,6 +427,61 @@ func TestWithReplyContextUsesCaptionFallback(t *testing.T) {
 	}
 }
 
+func TestWithReplyContextIncludesReferencesFromButtons(t *testing.T) {
+	t.Parallel()
+	prompt := withReplyContext(
+		"what happened?",
+		&telegram.Message{
+			Text: "Deployment alert",
+			ReplyMarkup: &telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{
+				{{Text: "Alert", URL: "https://example.com/swarm/events?tab=alerts&alert_id=alert%2F17"}},
+				{{Text: "Deployment", URL: "https://example.com/swarm/deployments?deployment_id=42"}},
+			}},
+		},
+		telegram.User{ID: 99},
+	)
+	if !strings.Contains(prompt, `- alert_id: "alert/17"`) ||
+		!strings.Contains(prompt, `- deployment_id: "42"`) ||
+		!strings.Contains(prompt, "Deployment alert") {
+		t.Fatalf("withReplyContext() = %q", prompt)
+	}
+}
+
+func TestWithReplyContextReadsButtonsWithoutDuplicatingAssistantReply(t *testing.T) {
+	t.Parallel()
+	prompt := withReplyContext(
+		"inspect it",
+		&telegram.Message{
+			From: &telegram.User{ID: 99, IsBot: true},
+			Text: "Already present in the assistant conversation",
+			ReplyMarkup: &telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{
+				{{Text: "Alert", URL: "https://example.com/events?alert_id=17"}},
+			}},
+		},
+		telegram.User{ID: 99},
+	)
+	if strings.Contains(prompt, "Already present") || !strings.Contains(prompt, `- alert_id: "17"`) {
+		t.Fatalf("withReplyContext() = %q", prompt)
+	}
+}
+
+func TestWithReplyContextIgnoresUnknownAndCallbackButtons(t *testing.T) {
+	t.Parallel()
+	prompt := withReplyContext(
+		"inspect it",
+		&telegram.Message{
+			ReplyMarkup: &telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{
+				{{Text: "External", URL: "https://example.com/other?alert_id=17"}},
+				{{Text: "Callback", CallbackData: "alert_id=18"}},
+			}},
+		},
+		telegram.User{ID: 99},
+	)
+	if prompt != "inspect it" {
+		t.Fatalf("withReplyContext() = %q", prompt)
+	}
+}
+
 func TestConnectPromotesMentionOnlyTopic(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

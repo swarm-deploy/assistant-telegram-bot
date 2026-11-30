@@ -37,15 +37,16 @@ type Update struct {
 
 // Message is a Telegram message relevant to the bot.
 type Message struct {
-	MessageID       int64           `json:"message_id"`
-	MessageThreadID int64           `json:"message_thread_id,omitempty"`
-	From            *User           `json:"from,omitempty"`
-	SenderChat      *Chat           `json:"sender_chat,omitempty"`
-	Chat            Chat            `json:"chat"`
-	Text            string          `json:"text,omitempty"`
-	Caption         string          `json:"caption,omitempty"`
-	Entities        []MessageEntity `json:"entities,omitempty"`
-	ReplyToMessage  *Message        `json:"reply_to_message,omitempty"`
+	MessageID       int64                 `json:"message_id"`
+	MessageThreadID int64                 `json:"message_thread_id,omitempty"`
+	From            *User                 `json:"from,omitempty"`
+	SenderChat      *Chat                 `json:"sender_chat,omitempty"`
+	Chat            Chat                  `json:"chat"`
+	Text            string                `json:"text,omitempty"`
+	Caption         string                `json:"caption,omitempty"`
+	Entities        []MessageEntity       `json:"entities,omitempty"`
+	ReplyToMessage  *Message              `json:"reply_to_message,omitempty"`
+	ReplyMarkup     *InlineKeyboardMarkup `json:"reply_markup,omitempty"`
 }
 
 // MessageEntity describes a special text range using Telegram's UTF-16 offsets.
