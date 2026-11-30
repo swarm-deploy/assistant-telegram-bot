@@ -19,8 +19,11 @@ func isReplyToBot(message telegram.Message, bot telegram.User) bool {
 		message.ReplyToMessage.From.ID == bot.ID
 }
 
-func withReplyContext(prompt string, reply *telegram.Message) string {
+func withReplyContext(prompt string, reply *telegram.Message, bot telegram.User) string {
 	if reply == nil {
+		return prompt
+	}
+	if reply.From != nil && reply.From.ID == bot.ID {
 		return prompt
 	}
 	quoted := strings.TrimSpace(reply.Text)

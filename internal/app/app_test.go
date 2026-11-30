@@ -379,9 +379,49 @@ func TestMentionIncludesRepliedAlertContext(t *testing.T) {
 	}
 }
 
+func TestReplyToAssistantDoesNotDuplicateConversationContext(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	telegramClient := &fakeTelegram{}
+	assistantClient := &fakeAssistant{response: swarmdeploy.Response{
+		Status: "completed", ConversationID: "conversation-1", Answer: "healthy",
+	}}
+	repositories := newMemoryRepositories()
+	key := model.TopicKey{ChatID: -1001, ThreadID: 42}
+	repositories.topics[key] = model.Topic{
+		ChatID: key.ChatID, ThreadID: key.ThreadID, Mode: model.TopicModeConnected,
+		ConversationID: "conversation-1", CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
+	application := New(Config{
+		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
+	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
+	application.handler.bot = telegram.User{ID: 99, Username: "assistant_bot"}
+
+	application.handler.handleMessage(ctx, telegram.Message{
+		MessageID: 18, Chat: telegram.Chat{ID: key.ChatID, IsForum: true}, MessageThreadID: key.ThreadID,
+		From: &telegram.User{ID: 12345}, Text: "show web-gateway status",
+		ReplyToMessage: &telegram.Message{
+			MessageID: 17,
+			From:      &telegram.User{ID: 99, IsBot: true},
+			Text:      "The cluster has 3 nodes.",
+		},
+	})
+
+	if len(assistantClient.inputs) != 1 {
+		t.Fatalf("assistant inputs = %#v", assistantClient.inputs)
+	}
+	if assistantClient.inputs[0].Message != "show web-gateway status" {
+		t.Fatalf("assistant prompt = %q", assistantClient.inputs[0].Message)
+	}
+}
+
 func TestWithReplyContextUsesCaptionFallback(t *testing.T) {
 	t.Parallel()
-	prompt := withReplyContext("explain this alert", &telegram.Message{Caption: "Alert image caption"})
+	prompt := withReplyContext(
+		"explain this alert",
+		&telegram.Message{Caption: "Alert image caption"},
+		telegram.User{ID: 99},
+	)
 	if !strings.Contains(prompt, "Alert image caption") || !strings.Contains(prompt, "explain this alert") {
 		t.Fatalf("withReplyContext() = %q", prompt)
 	}
