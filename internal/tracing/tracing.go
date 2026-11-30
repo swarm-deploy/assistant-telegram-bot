@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/swarm-deploy/assistant-telegram-bot/internal/config"
+	downwardotel "github.com/swarm-deploy/downward-otel/go"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
@@ -27,9 +28,7 @@ func Setup(ctx context.Context, cfg config.TracingConfig) (func(context.Context)
 	if err != nil {
 		return nil, fmt.Errorf("create OTLP trace exporter: %w", err)
 	}
-	res, err := resource.New(ctx, resource.WithAttributes(
-		attribute.String("service.name", cfg.ServiceName),
-	))
+	res, err := newResource(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("create OpenTelemetry resource: %w", err)
 	}
@@ -42,4 +41,12 @@ func Setup(ctx context.Context, cfg config.TracingConfig) (func(context.Context)
 		propagation.TraceContext{}, propagation.Baggage{},
 	))
 	return provider.Shutdown, nil
+}
+
+func newResource(ctx context.Context, cfg config.TracingConfig) (*resource.Resource, error) {
+	return resource.New(
+		ctx,
+		resource.WithDetectors(downwardotel.NewDetector()),
+		resource.WithAttributes(attribute.String("service.name", cfg.ServiceName)),
+	)
 }
