@@ -29,7 +29,7 @@ The bot runs as a separate Go service. It owns only the Telegram integration, to
 - `/connect` turns the current forum topic into a dedicated assistant topic.
 - Every subsequent text message in a connected topic is sent to its active swarm-deploy conversation.
 - In other topics of an allowed group, mentioning the bot starts or continues an independent mention-only conversation. Replies to the bot continue that conversation without another mention; unrelated messages remain ignored.
-- When a handled message replies to another Telegram message, the replied text or media caption is passed to the assistant as quoted context. This makes it possible to reply to an alert notification and ask about that specific alert.
+- When a handled message replies to an external Telegram message, the replied text or media caption is passed to the assistant as quoted context. Replies to this bot reuse the existing assistant conversation without duplicating the bot response in the prompt. This makes it possible to reply to an alert notification and ask about that specific alert while keeping normal follow-up messages concise.
 - A later `/connect` promotes a mention-only topic without losing its active conversation.
 - `/new` starts a new conversation for the next message. Previous conversations remain available in swarm-deploy history.
 - `/resume` shows up to 10 recent conversations and resumes the selected one in the current topic.

@@ -95,7 +95,7 @@ func (h *updateHandler) handleMessage(ctx context.Context, message telegram.Mess
 		h.processPrompt(
 			ctx,
 			topic,
-			withReplyContext(text, message.ReplyToMessage),
+			withReplyContext(text, message.ReplyToMessage, h.bot),
 			telegramLogin(message.From, message.SenderChat, message.Chat.ID),
 			message.MessageID,
 		)
@@ -120,7 +120,7 @@ func (h *updateHandler) handleMessage(ctx context.Context, message telegram.Mess
 	h.processPrompt(
 		ctx,
 		topic,
-		withReplyContext(prompt, message.ReplyToMessage),
+		withReplyContext(prompt, message.ReplyToMessage, h.bot),
 		telegramLogin(message.From, message.SenderChat, message.Chat.ID),
 		message.MessageID,
 	)
