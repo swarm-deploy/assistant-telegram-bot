@@ -73,7 +73,7 @@ func TestGetUpdates(t *testing.T) {
 			t.Errorf("path = %q", request.URL.Path)
 		}
 		writer.Header().Set("Content-Type", "application/json")
-		_, _ = writer.Write([]byte(`{"ok":true,"result":[{"update_id":7,"message":{"message_id":3,"message_thread_id":42,"chat":{"id":-1001,"type":"supergroup","is_forum":true},"text":"hello"}}]}`))
+		_, _ = writer.Write([]byte(`{"ok":true,"result":[{"update_id":7,"message":{"message_id":3,"message_thread_id":42,"chat":{"id":-1001,"type":"supergroup","is_forum":true},"text":"hello","reply_to_message":{"message_id":2,"chat":{"id":-1001,"type":"supergroup"},"text":"alert","reply_markup":{"inline_keyboard":[[{"text":"Alert","url":"https://example.com/events?alert_id=17"}]]}}}}]}`))
 	}))
 	defer server.Close()
 	client := NewClient(server.URL, "token", server.Client())
@@ -83,6 +83,10 @@ func TestGetUpdates(t *testing.T) {
 	}
 	if len(updates) != 1 || updates[0].Message == nil || updates[0].Message.MessageThreadID != 42 {
 		t.Fatalf("GetUpdates() = %#v", updates)
+	}
+	reply := updates[0].Message.ReplyToMessage
+	if reply == nil || reply.ReplyMarkup == nil || reply.ReplyMarkup.InlineKeyboard[0][0].URL != "https://example.com/events?alert_id=17" {
+		t.Fatalf("reply markup = %#v", reply)
 	}
 }
 
