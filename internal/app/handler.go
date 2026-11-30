@@ -82,7 +82,21 @@ func (h *updateHandler) handleMessage(ctx context.Context, message telegram.Mess
 		return
 	}
 	if command, ok := parseCommand(text); ok {
-		h.handleCommand(ctx, message, command)
+		if command.target != "" && command.target != normalizeBotUsername(h.bot.Username) {
+			return
+		}
+		if command.target == "" {
+			key := model.TopicKey{ChatID: message.Chat.ID, ThreadID: message.MessageThreadID}
+			topic, found, err := h.topics.Find(ctx, key)
+			if err != nil {
+				h.fail(ctx, span, key, "failed to read topic binding", err)
+				return
+			}
+			if !found || topic.Mode != model.TopicModeConnected {
+				return
+			}
+		}
+		h.handleCommand(ctx, message, command.name)
 		return
 	}
 
@@ -140,7 +154,7 @@ func (h *updateHandler) handleCommand(ctx context.Context, message telegram.Mess
 	case "new":
 		if err := h.topics.ResetConversation(ctx, key); err != nil {
 			if errors.Is(err, repository.ErrNotFound) {
-				h.sender.send(ctx, key, "Connect this topic first with /connect.", nil)
+				h.sender.send(ctx, key, "Connect this topic first with "+h.addressedCommand("connect")+".", nil)
 				return
 			}
 			h.sendError(ctx, key, "Failed to start a new assistant chat.", err)
@@ -157,13 +171,17 @@ func (h *updateHandler) handleCommand(ctx context.Context, message telegram.Mess
 		h.sender.send(ctx, key, "This topic is disconnected from the swarm-deploy assistant.", nil)
 	case "help", "start":
 		h.sender.send(ctx, key, strings.Join([]string{
-			"/connect — handle every message in this topic",
+			h.addressedCommand("connect") + " — handle every message in this topic",
 			"/new — start a new assistant chat",
 			"/resume — resume a previous assistant chat",
 			"/disconnect — disconnect this topic",
 			"/help — show available commands",
 		}, "\n"), nil)
 	}
+}
+
+func (h *updateHandler) addressedCommand(name string) string {
+	return "/" + name + "@" + h.bot.Username
 }
 
 func (h *updateHandler) processPrompt(
@@ -271,7 +289,7 @@ func (h *updateHandler) offerChats(ctx context.Context, message telegram.Message
 		return
 	}
 	if !found {
-		h.sender.send(ctx, key, "Connect this topic first with /connect.", nil)
+		h.sender.send(ctx, key, "Connect this topic first with "+h.addressedCommand("connect")+".", nil)
 		return
 	}
 

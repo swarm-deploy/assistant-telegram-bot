@@ -153,6 +153,6 @@ Commit and push the stack, configuration, network, and stack registration. swarm
 
 ## 6. Connect a topic
 
-Send `/connect` in the topic that should host the assistant. In any other topic, mention the bot by username when a response is needed.
+Choose the bot's `/connect` command in the topic that should host the assistant. Telegram sends it as `/connect@<bot_username>`. In any other topic, mention the bot by username when a response is needed.
 
-If the group ID is unknown, send `/connect` once and inspect the service log entry `rejected /connect from a Telegram chat outside the allowlist`. Add the logged `telegram.chat.id` to `telegram.allowedChatIds`, then commit and push the configuration update.
+If the group ID is unknown, send `/connect@<bot_username>` once and inspect the service log entry `rejected /connect from a Telegram chat outside the allowlist`. Add the logged `telegram.chat.id` to `telegram.allowedChatIds`, then commit and push the configuration update.
