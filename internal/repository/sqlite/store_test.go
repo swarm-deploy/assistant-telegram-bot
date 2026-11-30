@@ -92,6 +92,17 @@ func TestMigrationsAreNotRepeated(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second Open() error = %v", err)
 	}
+	var applied int
+	if err = store.db.QueryRowContext(ctx, `
+		SELECT COUNT(*)
+		FROM goose_db_version
+		WHERE version_id > 0 AND is_applied = 1
+	`).Scan(&applied); err != nil {
+		t.Fatal(err)
+	}
+	if applied != 1 {
+		t.Fatalf("applied migrations = %d, want 1", applied)
+	}
 	_ = store.Close()
 }
 

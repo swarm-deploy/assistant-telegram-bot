@@ -3,20 +3,18 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"embed"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
-	"strings"
 	"time"
 
 	"github.com/doug-martin/goqu/v9"
 	_ "github.com/doug-martin/goqu/v9/dialect/sqlite3"
+	"github.com/pressly/goose/v3"
 	"github.com/swarm-deploy/assistant-telegram-bot/internal/model"
 	"github.com/swarm-deploy/assistant-telegram-bot/internal/repository"
+	sqlitemigrations "github.com/swarm-deploy/assistant-telegram-bot/migrations/sqlite"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -25,9 +23,6 @@ import (
 )
 
 const tracerName = "github.com/swarm-deploy/assistant-telegram-bot/internal/repository/sqlite"
-
-//go:embed migrations/*.sql
-var migrations embed.FS
 
 // Store implements model repositories on top of SQLite.
 type Store struct {
@@ -82,57 +77,17 @@ func (s *Store) configure(ctx context.Context, path string) error {
 }
 
 func (s *Store) migrate(ctx context.Context) error {
-	if _, err := s.db.ExecContext(ctx, `
-		CREATE TABLE IF NOT EXISTS schema_migrations (
-			name TEXT PRIMARY KEY,
-			applied_at INTEGER NOT NULL
-		)
-	`); err != nil {
-		return fmt.Errorf("create migration history: %w", err)
-	}
-	entries, err := fs.ReadDir(migrations, "migrations")
+	provider, err := goose.NewProvider(
+		goose.DialectSQLite3,
+		s.db,
+		sqlitemigrations.FS,
+		goose.WithDisableGlobalRegistry(true),
+	)
 	if err != nil {
-		return fmt.Errorf("read migrations: %w", err)
+		return fmt.Errorf("create SQLite migration provider: %w", err)
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".sql") {
-			continue
-		}
-		var applied int
-		if err = s.db.QueryRowContext(
-			ctx,
-			"SELECT COUNT(*) FROM schema_migrations WHERE name = ?",
-			entry.Name(),
-		).Scan(&applied); err != nil {
-			return fmt.Errorf("check migration %s: %w", entry.Name(), err)
-		}
-		if applied != 0 {
-			continue
-		}
-		contents, readErr := migrations.ReadFile("migrations/" + entry.Name())
-		if readErr != nil {
-			return fmt.Errorf("read migration %s: %w", entry.Name(), readErr)
-		}
-		tx, beginErr := s.db.BeginTx(ctx, nil)
-		if beginErr != nil {
-			return fmt.Errorf("begin migration %s: %w", entry.Name(), beginErr)
-		}
-		if _, execErr := tx.ExecContext(ctx, string(contents)); execErr != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("apply migration %s: %w", entry.Name(), execErr)
-		}
-		if _, execErr := tx.ExecContext(
-			ctx,
-			"INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)",
-			entry.Name(), time.Now().UTC().UnixMilli(),
-		); execErr != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("record migration %s: %w", entry.Name(), execErr)
-		}
-		if commitErr := tx.Commit(); commitErr != nil {
-			return fmt.Errorf("commit migration %s: %w", entry.Name(), commitErr)
-		}
+	if _, err = provider.Up(ctx); err != nil {
+		return fmt.Errorf("apply SQLite migrations: %w", err)
 	}
 	return nil
 }
