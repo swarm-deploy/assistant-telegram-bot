@@ -34,8 +34,8 @@ log:
   level: info
   format: json
 
-tracing:
-  enabled: false
-  serviceName: assistant-telegram-bot
-  endpoint: otel-collector:4317
-  insecure: true
+# Tracing is disabled when this section is omitted.
+# tracing:
+#   transport: grpc
+#   exporter:
+#     endpoint: http://otel-collector:4317

@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	"github.com/swarm-deploy/assistant-telegram-bot/internal/config"
 	"go.opentelemetry.io/otel/attribute"
 )
 
@@ -18,14 +17,12 @@ func TestNewResourceIncludesSwarmMetadata(t *testing.T) {
 	t.Setenv("SWARM_NODE_ID", "node-id")
 	t.Setenv("SWARM_NODE_NAME", "worker-01")
 
-	res, err := newResource(context.Background(), config.TracingConfig{
-		ServiceName: "assistant-telegram-bot",
-	})
+	res, err := newResource(context.Background())
 	if err != nil {
 		t.Fatalf("newResource() error = %v", err)
 	}
 
-	assertResourceAttribute(t, res.Set(), "service.name", "assistant-telegram-bot")
+	assertResourceAttribute(t, res.Set(), "service.name", serviceName)
 	assertResourceAttribute(t, res.Set(), "service.namespace", "assistant")
 	assertResourceAttribute(t, res.Set(), "service.instance.id", "task-id")
 	assertResourceAttribute(t, res.Set(), "host.id", "node-id")
