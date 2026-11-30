@@ -12,7 +12,7 @@ The bot is deployed as a regular stack managed by swarm-deploy. Do not run `dock
 ## 1. Create the Telegram bot
 
 1. Create a bot with [@BotFather](https://t.me/BotFather).
-2. Disable privacy mode with `/setprivacy`. Connected topics accept ordinary messages, so mentions alone are not sufficient.
+2. Disable privacy mode with `/setprivacy`. Connected topics and configured replies to other bots accept ordinary messages, so mentions alone are not sufficient.
 3. Add the bot to the target supergroup.
 4. Keep the token outside Git; it will be exposed to the service through a Docker Secret.
 
@@ -58,6 +58,9 @@ telegram:
   # Optional; the secret contains socks5://[username:password@]host:port.
   # socks5ProxyPath: /run/secrets/telegram-socks5-proxy
   allowedChatIds: [-1001234567890]
+  # Optional. Usernames may be written with or without @ and are matched case-insensitively.
+  replyToBotUsernames:
+    - swarm_deploy_notifications_bot
   pollTimeout: 30s
 
 swarmDeploy:
@@ -84,6 +87,8 @@ tracing:
 ```
 
 `swarmDeploy.baseUrl` may include swarm-deploy's configured `web.basePath`. The YAML decoder rejects unknown fields to catch configuration mistakes at startup.
+
+When `telegram.replyToBotUsernames` contains a bot username, a user's reply to that bot invokes the assistant without an explicit mention. The replied message text, caption, and supported swarm-deploy links from its inline buttons are passed as untrusted context. Replies to bots not present in the list remain ignored outside connected topics.
 
 ### Authentication
 

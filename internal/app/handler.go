@@ -27,8 +27,9 @@ const (
 
 // updateHandler owns the application scenarios triggered by accepted Telegram updates.
 type handlerConfig struct {
-	readOnly bool
-	chatTTL  time.Duration
+	readOnly            bool
+	chatTTL             time.Duration
+	replyToBotUsernames map[string]struct{}
 }
 
 type updateHandler struct {
@@ -103,11 +104,12 @@ func (h *updateHandler) handleMessage(ctx context.Context, message telegram.Mess
 	}
 
 	prompt, mentioned := stripBotMention(text, message.Entities, h.bot)
-	if !mentioned && !isReplyToBot(message, h.bot) {
+	if !mentioned && !isReplyToBot(message, h.bot) &&
+		!isReplyToConfiguredBot(message, h.config.replyToBotUsernames) {
 		return
 	}
 	if prompt == "" {
-		h.sender.send(ctx, key, "Add a question after the bot mention.", nil)
+		h.sender.send(ctx, key, "Add a question for the assistant.", nil)
 		return
 	}
 	if !found {

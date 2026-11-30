@@ -42,10 +42,11 @@ type Assistant interface {
 
 // Config contains application behavior that has already been parsed and validated.
 type Config struct {
-	AllowedChatIDs []int64
-	PollTimeout    time.Duration
-	ReadOnly       bool
-	ChatTTL        time.Duration
+	AllowedChatIDs      []int64
+	ReplyToBotUsernames []string
+	PollTimeout         time.Duration
+	ReadOnly            bool
+	ChatTTL             time.Duration
 }
 
 // App owns the Telegram polling lifecycle and dispatches accepted updates by topic.
@@ -75,8 +76,9 @@ func New(
 		config:   cfg,
 		telegram: telegramClient,
 		handler: newUpdateHandler(handlerConfig{
-			readOnly: cfg.ReadOnly,
-			chatTTL:  cfg.ChatTTL,
+			readOnly:            cfg.ReadOnly,
+			chatTTL:             cfg.ChatTTL,
+			replyToBotUsernames: replyBotUsernameSet(cfg.ReplyToBotUsernames),
 		}, telegramClient, assistantClient, topics, selections, logger),
 		allowed:    allowed,
 		dispatcher: newDispatcher(),

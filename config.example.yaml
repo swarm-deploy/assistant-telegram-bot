@@ -5,6 +5,9 @@ telegram:
   apiBaseUrl: https://api.telegram.org
   allowedChatIds:
     - -1001234567890
+  # Optional. Replies to messages from these bots invoke the assistant without a mention.
+  replyToBotUsernames:
+    - swarm_deploy_notifications_bot
   pollTimeout: 30s
 
 swarmDeploy:
