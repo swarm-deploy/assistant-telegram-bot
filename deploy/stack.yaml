@@ -4,6 +4,15 @@ services:
   assistant-telegram-bot:
     image: ghcr.io/swarm-deploy/assistant-telegram-bot:latest
     command: ["-config", "/etc/assistant-telegram-bot/config.yaml"]
+    environment:
+      SWARM_STACK_NAME: assistant-telegram-bot
+      SWARM_SERVICE_ID: "{{.Service.ID}}"
+      SWARM_SERVICE_NAME: "{{.Service.Name}}"
+      SWARM_TASK_ID: "{{.Task.ID}}"
+      SWARM_TASK_NAME: "{{.Task.Name}}"
+      SWARM_TASK_SLOT: "{{.Task.Slot}}"
+      SWARM_NODE_ID: "{{.Node.ID}}"
+      SWARM_NODE_NAME: "{{.Node.Hostname}}"
     configs:
       - source: assistant-telegram-bot
         target: /etc/assistant-telegram-bot/config.yaml

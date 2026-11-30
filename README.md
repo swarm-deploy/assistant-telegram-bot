@@ -81,6 +81,7 @@ When tracing is enabled, the service exports OTLP traces over gRPC. Spans cover:
 - SQLite repository operations.
 
 Trace context is propagated to swarm-deploy through the HTTP client.
+When the bot runs in Docker Swarm, `downward-otel` adds stack, service, task, and node metadata to the OpenTelemetry resource.
 
 ## Security notes
 
