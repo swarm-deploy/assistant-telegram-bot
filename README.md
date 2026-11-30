@@ -75,7 +75,7 @@ Assistant conversations remain owned and persisted by swarm-deploy. The bot's pe
 
 Logs are emitted through `slog` with `slogx` middleware. JSON and text formats are supported. Active OpenTelemetry trace and span IDs are added to log records.
 
-When tracing is enabled, the service exports OTLP traces over gRPC. Spans cover:
+When a tracing exporter endpoint is configured, the service exports OTLP traces over HTTP or gRPC. The tracing configuration matches swarm-deploy and resolves exporter endpoints, header values, and sampler settings from environment-variable expressions. Spans cover:
 
 - Telegram Bot API calls;
 - topic message and callback processing;

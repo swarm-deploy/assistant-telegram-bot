@@ -20,7 +20,6 @@ const (
 	defaultRequestTimeout   = 35 * time.Second
 	defaultAssistantMaxWait = 5 * time.Minute
 	defaultAssistantChatTTL = time.Hour
-	defaultServiceName      = "assistant-telegram-bot"
 )
 
 // Config contains all runtime configuration of the bot.
@@ -30,7 +29,7 @@ type Config struct {
 	Assistant   AssistantConfig   `yaml:"assistant"`
 	Storage     StorageConfig     `yaml:"storage"`
 	Log         LogConfig         `yaml:"log"`
-	Tracing     TracingConfig     `yaml:"tracing"`
+	Tracing     *TracingConfig    `yaml:"tracing"`
 }
 
 // TelegramConfig configures Telegram Bot API access and the allowed groups.
@@ -80,14 +79,6 @@ type LogConfig struct {
 	Format string `yaml:"format"`
 }
 
-// TracingConfig configures the OTLP trace exporter.
-type TracingConfig struct {
-	Enabled     bool   `yaml:"enabled"`
-	ServiceName string `yaml:"serviceName"`
-	Endpoint    string `yaml:"endpoint"`
-	Insecure    bool   `yaml:"insecure"`
-}
-
 // Load reads, defaults and validates a YAML configuration file.
 func Load(path string) (Config, error) {
 	contents, err := os.ReadFile(path)
@@ -132,9 +123,7 @@ func (c *Config) applyDefaults() {
 	if strings.TrimSpace(c.Log.Format) == "" {
 		c.Log.Format = "json"
 	}
-	if strings.TrimSpace(c.Tracing.ServiceName) == "" {
-		c.Tracing.ServiceName = defaultServiceName
-	}
+	c.applyTracingSamplerDefaults()
 }
 
 func (c Config) validate() error {
@@ -182,9 +171,7 @@ func (c Config) validate() error {
 	if format := strings.ToLower(strings.TrimSpace(c.Log.Format)); format != "json" && format != "text" {
 		errs = append(errs, errors.New("log.format must be json or text"))
 	}
-	if c.Tracing.Enabled && strings.TrimSpace(c.Tracing.Endpoint) == "" {
-		errs = append(errs, errors.New("tracing.endpoint is required when tracing is enabled"))
-	}
+	errs = append(errs, c.validateTracing()...)
 	return errors.Join(errs...)
 }
 

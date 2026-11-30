@@ -79,14 +79,16 @@ log:
   level: info
   format: json
 
-tracing:
-  enabled: false
-  serviceName: assistant-telegram-bot
-  endpoint: otel-collector:4317
-  insecure: true
+# Tracing is disabled when this section is omitted.
+# tracing:
+#   transport: grpc
+#   exporter:
+#     endpoint: $OTEL_EXPORTER_OTLP_ENDPOINT
 ```
 
 `swarmDeploy.baseUrl` may include swarm-deploy's configured `web.basePath`. The YAML decoder rejects unknown fields to catch configuration mistakes at startup.
+
+Tracing uses the same configuration shape as swarm-deploy. Add the `tracing` section to enable it; omit the section to disable it. `transport` accepts `http` or `grpc`. Exporter endpoints, header values, and sampler settings support environment-variable expressions such as `$OTEL_EXPORTER_OTLP_ENDPOINT` through `spec.Env`.
 
 When `telegram.replyToBotUsernames` contains a bot username, a user's reply to that bot invokes the assistant without an explicit mention. The replied message text, caption, and supported swarm-deploy links from its inline buttons are passed as untrusted context. Replies to bots not present in the list remain ignored outside connected topics.
 

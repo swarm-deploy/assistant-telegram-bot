@@ -32,9 +32,9 @@ log:
   level: debug
   format: text
 tracing:
-  enabled: true
-  endpoint: otel-collector:4317
-  insecure: true
+  transport: grpc
+  exporter:
+    endpoint: http://otel-collector:4317
 `)
 	if err := os.WriteFile(configPath, contents, 0o600); err != nil {
 		t.Fatal(err)
@@ -68,8 +68,14 @@ tracing:
 	if !cfg.Assistant.ReadOnly {
 		t.Fatal("ReadOnly = false")
 	}
-	if cfg.Tracing.ServiceName != defaultServiceName {
-		t.Fatalf("ServiceName = %q", cfg.Tracing.ServiceName)
+	if cfg.Tracing == nil {
+		t.Fatal("Tracing = nil")
+	}
+	if cfg.Tracing.Transport != TracingTransportGRPC {
+		t.Fatalf("Tracing.Transport = %q", cfg.Tracing.Transport)
+	}
+	if cfg.Tracing.Exporter.Endpoint.Value != "http://otel-collector:4317" {
+		t.Fatalf("Tracing.Exporter.Endpoint = %q", cfg.Tracing.Exporter.Endpoint.Value)
 	}
 }
 
@@ -92,6 +98,46 @@ swarmDeploy:
 	}
 	if cfg.Assistant.ChatTTL.Value != time.Hour {
 		t.Fatalf("ChatTTL = %s", cfg.Assistant.ChatTTL.Value)
+	}
+	if cfg.Tracing != nil {
+		t.Fatalf("Tracing = %#v", cfg.Tracing)
+	}
+}
+
+func TestLoadResolvesTracingEnvironment(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel-collector:4318/v1/traces")
+	t.Setenv("OTEL_TENANT", "platform")
+
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	contents := []byte(`
+telegram:
+  tokenPath: token
+  allowedChatIds: [1]
+swarmDeploy:
+  baseUrl: http://swarm-deploy:8080
+tracing:
+  transport: http
+  exporter:
+    endpoint: $OTEL_EXPORTER_OTLP_ENDPOINT
+    headers:
+      x-tenant: ${OTEL_TENANT}
+`)
+	if err := os.WriteFile(path, contents, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.Tracing == nil {
+		t.Fatal("Tracing = nil")
+	}
+	if cfg.Tracing.Exporter.Endpoint.Value != "http://otel-collector:4318/v1/traces" {
+		t.Fatalf("Tracing.Exporter.Endpoint = %q", cfg.Tracing.Exporter.Endpoint.Value)
+	}
+	if cfg.Tracing.Exporter.Headers["x-tenant"].Value != "platform" {
+		t.Fatalf("Tracing.Exporter.Headers[x-tenant] = %q", cfg.Tracing.Exporter.Headers["x-tenant"].Value)
 	}
 }
 
