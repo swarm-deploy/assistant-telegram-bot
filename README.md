@@ -10,6 +10,7 @@ The bot is useful when infrastructure discussions already happen in Telegram. A 
 
 - A dedicated assistant topic: run `/connect` once, then write normally without mentions.
 - Contextual help elsewhere: mention the bot in any other topic of an allowed group.
+- Notification follow-ups: reply to a configured bot's message without mentioning the assistant.
 - One assistant experience: the LLM, service catalog context, diagnostic tools, writable-tool policy, and chat history remain in swarm-deploy.
 - Team-friendly conversations: messages are serialized within a topic but different topics can work concurrently.
 - Native Telegram interactions: assistant selections use inline buttons; pull requests and other artifacts become URL buttons.
@@ -28,7 +29,7 @@ The bot runs as a separate Go service. It owns only the Telegram integration, to
 
 - `/connect` turns the current forum topic into a dedicated assistant topic.
 - Every subsequent text message in a connected topic is sent to its active swarm-deploy conversation.
-- In other topics of an allowed group, mentioning the bot starts or continues an independent mention-only conversation. Replies to the bot continue that conversation without another mention; unrelated messages remain ignored.
+- In other topics of an allowed group, mentioning the bot starts or continues an independent mention-only conversation. Replies to the bot continue that conversation without another mention. A reply to a bot listed in `telegram.replyToBotUsernames` also invokes the assistant without a mention; unrelated messages and replies to other bots remain ignored.
 - When a handled message replies to an external Telegram message, the replied text or media caption is passed to the assistant as quoted context. Replies to this bot reuse the existing assistant conversation without duplicating the bot response in the prompt. This makes it possible to reply to an alert notification and ask about that specific alert while keeping normal follow-up messages concise.
 - A later `/connect` promotes a mention-only topic without losing its active conversation.
 - `/new` starts a new conversation for the next message. Previous conversations remain available in swarm-deploy history.

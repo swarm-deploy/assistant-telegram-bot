@@ -16,6 +16,7 @@ telegram:
   tokenPath: /run/secrets/telegram-token
   socks5ProxyPath: /run/secrets/telegram-socks5-proxy
   allowedChatIds: [-100123]
+  replyToBotUsernames: [alerts_bot]
   pollTimeout: 20s
 swarmDeploy:
   baseUrl: http://swarm-deploy:8080
@@ -48,6 +49,9 @@ tracing:
 	}
 	if cfg.Telegram.SOCKS5ProxyPath != "/run/secrets/telegram-socks5-proxy" {
 		t.Fatalf("SOCKS5ProxyPath = %q", cfg.Telegram.SOCKS5ProxyPath)
+	}
+	if len(cfg.Telegram.ReplyToBotUsernames) != 1 || cfg.Telegram.ReplyToBotUsernames[0] != "alerts_bot" {
+		t.Fatalf("ReplyToBotUsernames = %#v", cfg.Telegram.ReplyToBotUsernames)
 	}
 	if cfg.SwarmDeploy.RequestTimeout != defaultRequestTimeout {
 		t.Fatalf("RequestTimeout = %s", cfg.SwarmDeploy.RequestTimeout)

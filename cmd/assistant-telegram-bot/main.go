@@ -107,16 +107,18 @@ func run() error {
 	)
 
 	application := app.New(app.Config{
-		AllowedChatIDs: cfg.Telegram.AllowedChatIDs,
-		PollTimeout:    cfg.Telegram.PollTimeout,
-		ReadOnly:       cfg.Assistant.ReadOnly,
-		ChatTTL:        cfg.Assistant.ChatTTL,
+		AllowedChatIDs:      cfg.Telegram.AllowedChatIDs,
+		ReplyToBotUsernames: cfg.Telegram.ReplyToBotUsernames,
+		PollTimeout:         cfg.Telegram.PollTimeout,
+		ReadOnly:            cfg.Assistant.ReadOnly,
+		ChatTTL:             cfg.Assistant.ChatTTL,
 	}, telegramClient, assistantClient, store, store, logger)
 
 	logger.InfoContext(ctx, "assistant Telegram bot started",
 		slog.Bool("assistant.read_only", cfg.Assistant.ReadOnly),
 		slog.Duration("assistant.chat_ttl", cfg.Assistant.ChatTTL),
 		slog.Int("telegram.allowed_chats", len(cfg.Telegram.AllowedChatIDs)),
+		slog.Int("telegram.reply_to_bots", len(cfg.Telegram.ReplyToBotUsernames)),
 		slog.Bool("telegram.socks5_proxy_enabled", telegramSOCKS5Proxy != ""),
 	)
 	if err = application.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {

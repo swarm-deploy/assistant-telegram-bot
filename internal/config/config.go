@@ -34,12 +34,13 @@ type Config struct {
 
 // TelegramConfig configures Telegram Bot API access and the allowed groups.
 type TelegramConfig struct {
-	TokenPath       string        `yaml:"tokenPath"`
-	SOCKS5ProxyPath string        `yaml:"socks5ProxyPath"`
-	APIBaseURL      string        `yaml:"apiBaseUrl"`
-	AllowedChatIDs  []int64       `yaml:"allowedChatIds"`
-	PollTimeout     time.Duration `yaml:"-"`
-	PollTimeoutRaw  string        `yaml:"pollTimeout"`
+	TokenPath           string        `yaml:"tokenPath"`
+	SOCKS5ProxyPath     string        `yaml:"socks5ProxyPath"`
+	APIBaseURL          string        `yaml:"apiBaseUrl"`
+	AllowedChatIDs      []int64       `yaml:"allowedChatIds"`
+	ReplyToBotUsernames []string      `yaml:"replyToBotUsernames"`
+	PollTimeout         time.Duration `yaml:"-"`
+	PollTimeoutRaw      string        `yaml:"pollTimeout"`
 }
 
 // SwarmDeployConfig configures the swarm-deploy Assistant API client.

@@ -343,6 +343,75 @@ func TestMentionOnlyTopicIgnoresRepliesToOtherUsers(t *testing.T) {
 	}
 }
 
+func TestReplyToConfiguredBotInvokesAssistantWithoutMention(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	telegramClient := &fakeTelegram{}
+	assistantClient := &fakeAssistant{response: swarmdeploy.Response{
+		Status: "completed", ConversationID: "conversation-1", Answer: "deployment failed",
+	}}
+	repositories := newMemoryRepositories()
+	application := New(Config{
+		AllowedChatIDs: []int64{-1001}, ReplyToBotUsernames: []string{"@ALERTS_BOT"},
+		PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
+	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
+	application.handler.bot = telegram.User{ID: 99, Username: "assistant_bot"}
+
+	application.handler.handleMessage(ctx, telegram.Message{
+		MessageID: 17, Chat: telegram.Chat{ID: -1001, IsForum: true}, MessageThreadID: 84,
+		From: &telegram.User{ID: 12345}, Text: "why did it fail?",
+		ReplyToMessage: &telegram.Message{
+			From: &telegram.User{ID: 77, IsBot: true, Username: "alerts_bot"},
+			Text: "Deployment 42 failed",
+			ReplyMarkup: &telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{
+				{{Text: "Deployment", URL: "https://example.com/deployments?deployment_id=42"}},
+			}},
+		},
+	})
+
+	if len(assistantClient.inputs) != 1 {
+		t.Fatalf("assistant inputs = %#v", assistantClient.inputs)
+	}
+	prompt := assistantClient.inputs[0].Message
+	if !strings.Contains(prompt, "Deployment 42 failed") ||
+		!strings.Contains(prompt, `- deployment_id: "42"`) ||
+		!strings.Contains(prompt, "why did it fail?") {
+		t.Fatalf("assistant prompt = %q", prompt)
+	}
+	topic, found, err := repositories.Find(ctx, model.TopicKey{ChatID: -1001, ThreadID: 84})
+	if err != nil || !found || topic.Mode != model.TopicModeMentionsOnly ||
+		topic.ConversationID != "conversation-1" {
+		t.Fatalf("topic = %#v, found %v, error %v", topic, found, err)
+	}
+	if len(telegramClient.replyToMessageIDs) != 1 || telegramClient.replyToMessageIDs[0] != 17 {
+		t.Fatalf("assistant reply message IDs = %#v", telegramClient.replyToMessageIDs)
+	}
+}
+
+func TestReplyToUnconfiguredBotIsIgnored(t *testing.T) {
+	t.Parallel()
+	telegramClient := &fakeTelegram{}
+	assistantClient := &fakeAssistant{}
+	repositories := newMemoryRepositories()
+	application := New(Config{
+		AllowedChatIDs: []int64{-1001}, ReplyToBotUsernames: []string{"alerts_bot"},
+		PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
+	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
+	application.handler.bot = telegram.User{ID: 99, Username: "assistant_bot"}
+
+	application.handler.handleMessage(context.Background(), telegram.Message{
+		Chat: telegram.Chat{ID: -1001, IsForum: true}, MessageThreadID: 84,
+		From: &telegram.User{ID: 12345}, Text: "what happened?",
+		ReplyToMessage: &telegram.Message{
+			From: &telegram.User{ID: 77, IsBot: true, Username: "another_bot"}, Text: "Alert",
+		},
+	})
+
+	if len(assistantClient.inputs) != 0 {
+		t.Fatalf("assistant calls = %d", len(assistantClient.inputs))
+	}
+}
+
 func TestMentionIncludesRepliedAlertContext(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

@@ -19,6 +19,29 @@ func isReplyToBot(message telegram.Message, bot telegram.User) bool {
 		message.ReplyToMessage.From.ID == bot.ID
 }
 
+func isReplyToConfiguredBot(message telegram.Message, usernames map[string]struct{}) bool {
+	if message.ReplyToMessage == nil || message.ReplyToMessage.From == nil ||
+		!message.ReplyToMessage.From.IsBot {
+		return false
+	}
+	_, ok := usernames[normalizeBotUsername(message.ReplyToMessage.From.Username)]
+	return ok
+}
+
+func replyBotUsernameSet(usernames []string) map[string]struct{} {
+	result := make(map[string]struct{}, len(usernames))
+	for _, username := range usernames {
+		if normalized := normalizeBotUsername(username); normalized != "" {
+			result[normalized] = struct{}{}
+		}
+	}
+	return result
+}
+
+func normalizeBotUsername(username string) string {
+	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(username), "@"))
+}
+
 func withReplyContext(prompt string, reply *telegram.Message, bot telegram.User) string {
 	if reply == nil {
 		return prompt
