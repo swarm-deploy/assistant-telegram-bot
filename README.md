@@ -67,7 +67,7 @@ SQLite stores only Telegram interface state:
 - the active swarm-deploy `conversation_id` for each topic;
 - short-lived inline-selection callback values.
 
-Assistant conversations remain owned and persisted by swarm-deploy. The bot's persistence layer follows model/repository boundaries; runtime SQL is built with [goqu](https://github.com/doug-martin/goqu), and static schema DDL is embedded as a migration.
+Assistant conversations remain owned and persisted by swarm-deploy. The bot's persistence layer follows model/repository boundaries; runtime SQL is built with [goqu](https://github.com/doug-martin/goqu), and the embedded SQLite schema is managed by [goose](https://github.com/pressly/goose) migrations from `migrations/sqlite`.
 
 ## Observability
 
