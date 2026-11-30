@@ -126,7 +126,9 @@ func (a *App) dispatch(ctx context.Context, update telegram.Update) {
 	case update.Message != nil:
 		message := *update.Message
 		if !a.isAllowed(message.Chat.ID) {
-			if command, ok := parseCommand(strings.TrimSpace(message.Text)); ok && command == "connect" {
+			if command, ok := parseCommand(strings.TrimSpace(message.Text)); ok &&
+				command.name == "connect" &&
+				(command.target == "" || command.target == normalizeBotUsername(a.handler.bot.Username)) {
 				a.logger.WarnContext(ctx, "rejected /connect from a Telegram chat outside the allowlist",
 					slog.Int64("telegram.chat.id", message.Chat.ID))
 			}

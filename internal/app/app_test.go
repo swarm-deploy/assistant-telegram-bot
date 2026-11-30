@@ -18,21 +18,22 @@ import (
 func TestParseCommand(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		input   string
-		command string
-		is      bool
+		input  string
+		name   string
+		target string
+		is     bool
 	}{
-		{input: "/connect", command: "connect", is: true},
-		{input: "/new@assistant_bot", command: "new", is: true},
-		{input: "/unknown", command: "", is: true},
-		{input: "show services", command: "", is: false},
-		{input: "", command: "", is: false},
-		{input: "   ", command: "", is: false},
+		{input: "/connect", name: "connect", is: true},
+		{input: "/new@Assistant_Bot", name: "new", target: "assistant_bot", is: true},
+		{input: "/unknown@other_bot", target: "other_bot", is: true},
+		{input: "show services"},
+		{input: ""},
+		{input: "   "},
 	}
 	for _, test := range tests {
 		command, is := parseCommand(test.input)
-		if command != test.command || is != test.is {
-			t.Errorf("parseCommand(%q) = %q, %v", test.input, command, is)
+		if command.name != test.name || command.target != test.target || is != test.is {
+			t.Errorf("parseCommand(%q) = %#v, %v", test.input, command, is)
 		}
 	}
 }
@@ -113,12 +114,13 @@ func TestTopicConversationLifecycle(t *testing.T) {
 	application := New(Config{
 		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
 	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
+	application.handler.bot = telegram.User{ID: 99, Username: "assistant_bot"}
 	message := telegram.Message{
 		MessageID: 7, Chat: telegram.Chat{ID: -1001, IsForum: true}, MessageThreadID: 42,
 		From: &telegram.User{ID: 12345, Username: "operator"},
 	}
 
-	message.Text = "/connect"
+	message.Text = "/connect@assistant_bot"
 	application.handler.handleMessage(ctx, message)
 	message.Text = "show unhealthy services"
 	application.handler.handleMessage(ctx, message)
@@ -251,16 +253,66 @@ func TestResumeRequiresConnectedTopic(t *testing.T) {
 	application := New(Config{
 		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
 	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
+	application.handler.bot = telegram.User{ID: 99, Username: "assistant_bot"}
 
 	application.handler.handleMessage(context.Background(), telegram.Message{
 		Chat: telegram.Chat{ID: -1001, IsForum: true}, MessageThreadID: 42,
-		From: &telegram.User{ID: 12345}, Text: "/resume",
+		From: &telegram.User{ID: 12345}, Text: "/resume@assistant_bot",
 	})
 
 	if len(assistantClient.listLogins) != 0 {
 		t.Fatalf("list chats calls = %d", len(assistantClient.listLogins))
 	}
-	if len(telegramClient.messages) != 1 || telegramClient.messages[0] != "Connect this topic first with /connect." {
+	if len(telegramClient.messages) != 1 || telegramClient.messages[0] != "Connect this topic first with /connect@assistant_bot." {
+		t.Fatalf("messages = %#v", telegramClient.messages)
+	}
+}
+
+func TestBareCommandIsIgnoredOutsideConnectedTopic(t *testing.T) {
+	t.Parallel()
+	telegramClient := &fakeTelegram{}
+	repositories := newMemoryRepositories()
+	application := New(Config{
+		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
+	}, telegramClient, &fakeAssistant{}, repositories, repositories, slog.New(slogx.NopHandler()))
+	application.handler.bot = telegram.User{ID: 99, Username: "assistant_bot"}
+
+	application.handler.handleMessage(context.Background(), telegram.Message{
+		Chat: telegram.Chat{ID: -1001, IsForum: true}, MessageThreadID: 42, Text: "/connect",
+	})
+
+	if _, found, err := repositories.Find(context.Background(), model.TopicKey{ChatID: -1001, ThreadID: 42}); err != nil || found {
+		t.Fatalf("topic found = %v, error = %v", found, err)
+	}
+	if len(telegramClient.messages) != 0 {
+		t.Fatalf("messages = %#v", telegramClient.messages)
+	}
+}
+
+func TestCommandAddressedToOtherBotIsIgnored(t *testing.T) {
+	t.Parallel()
+	telegramClient := &fakeTelegram{}
+	repositories := newMemoryRepositories()
+	key := model.TopicKey{ChatID: -1001, ThreadID: 42}
+	repositories.topics[key] = model.Topic{
+		ChatID: key.ChatID, ThreadID: key.ThreadID, Mode: model.TopicModeConnected,
+		ConversationID: "conversation-1", CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}
+	application := New(Config{
+		AllowedChatIDs: []int64{key.ChatID}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
+	}, telegramClient, &fakeAssistant{}, repositories, repositories, slog.New(slogx.NopHandler()))
+	application.handler.bot = telegram.User{ID: 99, Username: "assistant_bot"}
+
+	application.handler.handleMessage(context.Background(), telegram.Message{
+		Chat: telegram.Chat{ID: key.ChatID, IsForum: true}, MessageThreadID: key.ThreadID,
+		Text: "/new@other_bot",
+	})
+
+	topic, _, _ := repositories.Find(context.Background(), key)
+	if topic.ConversationID != "conversation-1" {
+		t.Fatalf("conversation = %q", topic.ConversationID)
+	}
+	if len(telegramClient.messages) != 0 {
 		t.Fatalf("messages = %#v", telegramClient.messages)
 	}
 }
@@ -567,9 +619,10 @@ func TestConnectPromotesMentionOnlyTopic(t *testing.T) {
 	application := New(Config{
 		AllowedChatIDs: []int64{-1001}, PollTimeout: time.Second, ReadOnly: true, ChatTTL: time.Hour,
 	}, telegramClient, assistantClient, repositories, repositories, slog.New(slogx.NopHandler()))
+	application.handler.bot = telegram.User{ID: 99, Username: "assistant_bot"}
 
 	message := telegram.Message{Chat: telegram.Chat{ID: key.ChatID, IsForum: true}, MessageThreadID: key.ThreadID}
-	message.Text = "/connect"
+	message.Text = "/connect@assistant_bot"
 	application.handler.handleMessage(ctx, message)
 	message.Text = "show services"
 	application.handler.handleMessage(ctx, message)

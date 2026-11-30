@@ -137,23 +137,31 @@ func telegramLogin(user *telegram.User, senderChat *telegram.Chat, fallbackChatI
 	return "telegram:chat:" + strconv.FormatInt(fallbackChatID, 10)
 }
 
-func parseCommand(text string) (string, bool) {
+type telegramCommand struct {
+	name   string
+	target string
+}
+
+func parseCommand(text string) (telegramCommand, bool) {
 	fields := strings.Fields(text)
 	if len(fields) == 0 {
-		return "", false
+		return telegramCommand{}, false
 	}
 	word := fields[0]
 	if !strings.HasPrefix(word, "/") {
-		return "", false
+		return telegramCommand{}, false
 	}
 	word = strings.TrimPrefix(word, "/")
-	word, _, _ = strings.Cut(word, "@")
+	word, target, _ := strings.Cut(word, "@")
+	command := telegramCommand{target: normalizeBotUsername(target)}
 	switch strings.ToLower(word) {
 	case "connect", "new", "resume", "disconnect", "help", "start":
-		return strings.ToLower(word), true
+		command.name = strings.ToLower(word)
 	default:
-		return "", true
+		// Keep unknown slash commands classified as commands so they are not
+		// forwarded to the assistant as prompts.
 	}
+	return command, true
 }
 
 type textRange struct {
