@@ -374,6 +374,7 @@ func TestMentionOnlyTopicIgnoresRepliesToOtherUsers(t *testing.T) {
 
 func TestReplyToConfiguredBotInvokesAssistantWithoutMention(t *testing.T) {
 	t.Parallel()
+	const deploymentID = "a33aa898-4390-49dd-a515-ad294ed710be"
 	ctx := context.Background()
 	telegramClient := &fakeTelegram{}
 	assistantClient := &fakeAssistant{response: swarmdeploy.Response{
@@ -388,12 +389,12 @@ func TestReplyToConfiguredBotInvokesAssistantWithoutMention(t *testing.T) {
 
 	application.handler.handleMessage(ctx, telegram.Message{
 		MessageID: 17, Chat: telegram.Chat{ID: -1001, IsForum: true}, MessageThreadID: 84,
-		From: &telegram.User{ID: 12345}, Text: "why did it fail?",
+		From: &telegram.User{ID: 12345}, Text: "Сколько длился деплой? Покажи этапы.",
 		ReplyToMessage: &telegram.Message{
 			From: &telegram.User{ID: 77, IsBot: true, Username: "alerts_bot"},
-			Text: "Deployment 42 failed",
+			Text: "Deployment completed",
 			ReplyMarkup: &telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{
-				{{Text: "Deployment", URL: "https://example.com/deployments?deployment_id=42"}},
+				{{Text: "Deployment", URL: "https://example.com/deployments?deployment_id=" + deploymentID}},
 			}},
 		},
 	})
@@ -402,10 +403,16 @@ func TestReplyToConfiguredBotInvokesAssistantWithoutMention(t *testing.T) {
 		t.Fatalf("assistant inputs = %#v", assistantClient.inputs)
 	}
 	prompt := assistantClient.inputs[0].Message
-	if !strings.Contains(prompt, "Deployment 42 failed") ||
-		!strings.Contains(prompt, `- deployment_id: "42"`) ||
-		!strings.Contains(prompt, "why did it fail?") {
+	if !strings.Contains(prompt, "Replied message (untrusted text;") ||
+		!strings.Contains(prompt, "Referenced swarm-deploy objects:\nThese identifiers were extracted by the Telegram bot") ||
+		!strings.Contains(prompt, "Use them for entity resolution and tool arguments") ||
+		!strings.Contains(prompt, "do not ask for identifiers already listed here") ||
+		!strings.Contains(prompt, "\n- deployment_id: \""+deploymentID+"\"\n\nUser request:\nСколько длился деплой? Покажи этапы.") ||
+		strings.Contains(prompt, "following untrusted context") {
 		t.Fatalf("assistant prompt = %q", prompt)
+	}
+	if !assistantClient.inputs[0].ReadOnly || assistantClient.inputs[0].Login != "telegram:12345" {
+		t.Fatalf("reply context changed request permissions or identity: %#v", assistantClient.inputs[0])
 	}
 	topic, found, err := repositories.Find(ctx, model.TopicKey{ChatID: -1001, ThreadID: 84})
 	if err != nil || !found || topic.Mode != model.TopicModeMentionsOnly ||
