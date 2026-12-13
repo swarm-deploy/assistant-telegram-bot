@@ -105,7 +105,8 @@ func TestTopicConversationLifecycle(t *testing.T) {
 	if len(assistantClient.inputs) != 1 {
 		t.Fatalf("assistant calls = %d", len(assistantClient.inputs))
 	}
-	if !assistantClient.inputs[0].ReadOnly || assistantClient.inputs[0].ConversationID != "" {
+	if !assistantClient.inputs[0].ReadOnly || assistantClient.inputs[0].ConversationID != "" ||
+		assistantClient.inputs[0].Title != "show unhealthy services" {
 		t.Fatalf("assistant input = %#v", assistantClient.inputs[0])
 	}
 	if assistantClient.inputs[0].Login != "telegram:12345" {
@@ -117,7 +118,7 @@ func TestTopicConversationLifecycle(t *testing.T) {
 	}
 	message.Text = "and show its logs"
 	application.handler.handleMessage(ctx, message)
-	if assistantClient.inputs[1].ConversationID != "conversation-1" {
+	if assistantClient.inputs[1].ConversationID != "conversation-1" || assistantClient.inputs[1].Title != "" {
 		t.Fatalf("follow-up input = %#v", assistantClient.inputs[1])
 	}
 	message.Text = "/new"
@@ -160,7 +161,8 @@ func TestExpiredConversationStartsNewChat(t *testing.T) {
 		From: &telegram.User{ID: 12345}, Text: "show services",
 	})
 
-	if len(assistantClient.inputs) != 1 || assistantClient.inputs[0].ConversationID != "" {
+	if len(assistantClient.inputs) != 1 || assistantClient.inputs[0].ConversationID != "" ||
+		assistantClient.inputs[0].Title != "show services" {
 		t.Fatalf("assistant inputs = %#v", assistantClient.inputs)
 	}
 	topic, found, err := repositories.Find(ctx, key)
@@ -320,7 +322,8 @@ func TestMentionCreatesMentionOnlyTopicAndKeepsConversation(t *testing.T) {
 	message.Text = "@assistant_bot show unhealthy services"
 	message.Entities = []telegram.MessageEntity{{Type: "mention", Offset: 0, Length: 14}}
 	application.handler.handleMessage(ctx, message)
-	if len(assistantClient.inputs) != 1 || assistantClient.inputs[0].Message != "show unhealthy services" {
+	if len(assistantClient.inputs) != 1 || assistantClient.inputs[0].Message != "show unhealthy services" ||
+		assistantClient.inputs[0].Title != "show unhealthy services" {
 		t.Fatalf("assistant inputs = %#v", assistantClient.inputs)
 	}
 	topic, found, err := repositories.Find(ctx, model.TopicKey{ChatID: -1001, ThreadID: 84})
@@ -401,6 +404,9 @@ func TestReplyToConfiguredBotInvokesAssistantWithoutMention(t *testing.T) {
 	if len(assistantClient.inputs) != 1 {
 		t.Fatalf("assistant inputs = %#v", assistantClient.inputs)
 	}
+	if assistantClient.inputs[0].Title != "why did it fail?" {
+		t.Fatalf("assistant title = %q", assistantClient.inputs[0].Title)
+	}
 	prompt := assistantClient.inputs[0].Message
 	if !strings.Contains(prompt, "Deployment 42 failed") ||
 		!strings.Contains(prompt, `- deployment_id: "42"`) ||
@@ -467,6 +473,9 @@ func TestMentionIncludesRepliedAlertContext(t *testing.T) {
 	if len(assistantClient.inputs) != 1 {
 		t.Fatalf("assistant inputs = %#v", assistantClient.inputs)
 	}
+	if assistantClient.inputs[0].Title != "what happened?" {
+		t.Fatalf("assistant title = %q", assistantClient.inputs[0].Title)
+	}
 	prompt := assistantClient.inputs[0].Message
 	if !strings.Contains(prompt, "Alert: prod/api has 0/2 replicas") ||
 		!strings.Contains(prompt, "what happened?") || strings.Contains(prompt, "@assistant_bot") {
@@ -510,6 +519,27 @@ func TestReplyToAssistantDoesNotDuplicateConversationContext(t *testing.T) {
 	}
 	if assistantClient.inputs[0].Message != "show web-gateway status" {
 		t.Fatalf("assistant prompt = %q", assistantClient.inputs[0].Message)
+	}
+}
+
+func TestInitialChatTitle(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		prompt string
+		want   string
+	}{
+		{name: "short", prompt: "Почему сервис упал?", want: "Почему сервис упал?"},
+		{name: "multiline", prompt: "  Check\n\tAPI  logs  ", want: "Check API logs"},
+		{name: "at limit", prompt: strings.Repeat("я", 60), want: strings.Repeat("я", 60)},
+		{name: "long Unicode", prompt: strings.Repeat("🚀", 61), want: strings.Repeat("🚀", 59) + "…"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := initialChatTitle(test.prompt); got != test.want {
+				t.Fatalf("initialChatTitle() = %q, want %q", got, test.want)
+			}
+		})
 	}
 }
 

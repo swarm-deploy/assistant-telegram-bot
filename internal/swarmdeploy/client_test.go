@@ -36,7 +36,7 @@ func TestClientChatPollsToCompletion(t *testing.T) {
 		AuthProxyLoginHeader: "X-Forwarded-User",
 	})
 	response, err := client.Chat(context.Background(), Input{
-		Message: "hello", ReadOnly: true, Login: "telegram:42",
+		Message: "hello with reply context", Title: "hello", ReadOnly: true, Login: "telegram:42",
 	})
 	if err != nil {
 		t.Fatalf("Chat() error = %v", err)
@@ -48,10 +48,10 @@ func TestClientChatPollsToCompletion(t *testing.T) {
 	second := <-requests
 	firstLogin := <-logins
 	secondLogin := <-logins
-	if first.RequestID == "" || first.Message != "hello" || !first.ReadOnly {
+	if first.RequestID == "" || first.Message != "hello with reply context" || first.Title != "hello" || !first.ReadOnly {
 		t.Fatalf("first request = %#v", first)
 	}
-	if second.RequestID != "request-1" || second.ConversationID != "conversation-1" || second.Message != "" {
+	if second.RequestID != "request-1" || second.ConversationID != "conversation-1" || second.Message != "" || second.Title != "" {
 		t.Fatalf("second request = %#v", second)
 	}
 	if firstLogin != "telegram:42" || secondLogin != "telegram:42" {
