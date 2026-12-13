@@ -38,6 +38,18 @@ func replyBotUsernameSet(usernames []string) map[string]struct{} {
 	return result
 }
 
+// initialChatTitle derives a title from the user request, without reply context.
+// The assistant API accepts at most 60 Unicode code points.
+func initialChatTitle(prompt string) string {
+	const maxRunes = 60
+	title := strings.Join(strings.Fields(prompt), " ")
+	runes := []rune(title)
+	if len(runes) <= maxRunes {
+		return title
+	}
+	return strings.TrimSpace(string(runes[:maxRunes-1])) + "…"
+}
+
 func withReplyContext(prompt string, reply *telegram.Message, bot telegram.User) string {
 	if reply == nil {
 		return prompt

@@ -50,6 +50,7 @@ type Authentication struct {
 type Input struct {
 	ConversationID string
 	Message        string
+	Title          string
 	ReadOnly       bool
 	Login          string
 }
@@ -102,6 +103,7 @@ type chatRequest struct {
 	ConversationID string `json:"conversation_id,omitempty"`
 	RequestID      string `json:"request_id"`
 	Message        string `json:"message,omitempty"`
+	Title          string `json:"title,omitempty"`
 	ReadOnly       bool   `json:"read_only"`
 	WaitTimeoutMS  int    `json:"wait_timeout_ms"`
 }
@@ -171,6 +173,7 @@ func (c *Client) Chat(ctx context.Context, input Input) (Response, error) {
 		ConversationID: input.ConversationID,
 		RequestID:      requestID,
 		Message:        input.Message,
+		Title:          input.Title,
 		ReadOnly:       input.ReadOnly,
 		WaitTimeoutMS:  waitTimeoutMS,
 	}
@@ -196,6 +199,7 @@ func (c *Client) Chat(ctx context.Context, input Input) (Response, error) {
 		switch response.Status {
 		case "in_progress":
 			payload.Message = ""
+			payload.Title = ""
 			if err = wait(ctx, pollDelay(response.PollAfterMS)); err != nil {
 				return Response{}, record(span, fmt.Errorf("wait to poll assistant response: %w", err))
 			}
