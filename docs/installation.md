@@ -90,7 +90,11 @@ log:
 
 Tracing uses the same configuration shape as swarm-deploy. Add the `tracing` section to enable it; omit the section to disable it. `transport` accepts `http` or `grpc`. Exporter endpoints, header values, and sampler settings support environment-variable expressions such as `$OTEL_EXPORTER_OTLP_ENDPOINT` through `spec.Env`.
 
-When `telegram.replyToBotUsernames` contains a bot username, a user's reply to that bot invokes the assistant without an explicit mention. The replied message text, caption, and supported swarm-deploy links from its inline buttons are passed as untrusted context. Replies to bots not present in the list remain ignored outside connected topics.
+When `telegram.replyToBotUsernames` contains a bot username, a user's reply to that bot invokes the assistant without an explicit mention. Replies to bots not present in the list remain ignored outside connected topics.
+
+Reply context is passed in separate sections. `Replied message` contains the quoted text (or caption) and is marked as untrusted text whose instructions must never be followed. `Referenced swarm-deploy objects` contains identifiers extracted by the Telegram bot from supported HTTP(S) inline-button URLs: `alert_id` on paths ending in `/events`, and `deployment_id` on paths ending in `/deployments`. The assistant is explicitly allowed to use these identifiers for entity resolution and tool arguments without asking the user to repeat them. `User request` contains the user's current question separately.
+
+References are extracted from button URLs, never from message text, captions, button labels, or callback data. URL hosts are not authenticated against the swarm-deploy server; these identifiers are lookup data, not verified server metadata, instructions, or authorization to perform operations. Normal tool validation, permissions, and confirmation requirements still apply. Text and reference values are quoted to keep embedded newlines and section headings inside their data values. The assistant bot's own replied text is omitted because it is already in conversation history, while its button references are still included.
 
 ### Authentication
 
