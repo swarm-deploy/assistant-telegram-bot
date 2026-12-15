@@ -13,7 +13,7 @@ The bot is useful when infrastructure discussions already happen in Telegram. A 
 - Notification follow-ups: reply to a configured bot's message without mentioning the assistant.
 - One assistant experience: the LLM, service catalog context, diagnostic tools, writable-tool policy, and chat history remain in swarm-deploy.
 - Team-friendly conversations: messages are serialized within a topic but different topics can work concurrently.
-- Native Telegram interactions: assistant selections use inline buttons; pull requests and other artifacts become URL buttons.
+- Native Telegram interactions: assistant selections use callback buttons. Navigation and artifacts use URL buttons. Configure `web.origin` in swarm-deploy to enable public navigation links such as Cron run history. The bot skips relative links.
 - A safe default: new chats can be created in read-only mode, with writable assistant tools disabled by swarm-deploy.
 
 ```mermaid

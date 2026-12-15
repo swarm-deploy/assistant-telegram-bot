@@ -57,15 +57,16 @@ type Input struct {
 
 // Response is the terminal assistant result consumed by Telegram.
 type Response struct {
-	Status         string     `json:"status"`
-	RequestID      string     `json:"request_id"`
-	ConversationID string     `json:"conversation_id"`
-	Answer         string     `json:"answer"`
-	ErrorMessage   string     `json:"error_message"`
-	PollAfterMS    int        `json:"poll_after_ms"`
-	Activity       []string   `json:"activity"`
-	Selection      *Selection `json:"selection"`
-	Artifacts      []Artifact `json:"artifacts"`
+	Status         string       `json:"status"`
+	RequestID      string       `json:"request_id"`
+	ConversationID string       `json:"conversation_id"`
+	Answer         string       `json:"answer"`
+	ErrorMessage   string       `json:"error_message"`
+	PollAfterMS    int          `json:"poll_after_ms"`
+	Activity       []string     `json:"activity"`
+	Selection      *Selection   `json:"selection"`
+	Navigation     []Navigation `json:"navigation"`
+	Artifacts      []Artifact   `json:"artifacts"`
 }
 
 // ChatSummary describes one persisted assistant chat available for resuming.
@@ -90,6 +91,12 @@ type SelectionOption struct {
 	Label       string `json:"label"`
 	Description string `json:"description"`
 	Value       string `json:"value"`
+}
+
+// Navigation is a localized link to the swarm-deploy UI.
+type Navigation struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
 }
 
 // Artifact is a durable output produced by an assistant operation.

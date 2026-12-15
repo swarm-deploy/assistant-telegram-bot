@@ -15,6 +15,33 @@ import (
 	"github.com/swarm-deploy/assistant-telegram-bot/internal/telegram"
 )
 
+func TestAssistantNavigationButtons(t *testing.T) {
+	t.Parallel()
+	h := &updateHandler{}
+	const target = "https://swarm.example/swarm/realtime?cronHistory=1&cronRun=run-1&service=backup"
+	response := swarmdeploy.Response{Navigation: []swarmdeploy.Navigation{
+		{Label: "Run history", URL: "/realtime"},
+		{Label: " ", URL: target},
+		{Label: "Run history", URL: "file:///realtime"},
+	}}
+	if markup := h.buildMarkup(t.Context(), model.Topic{}, response); markup != nil {
+		t.Fatalf("invalid navigation produced markup: %#v", markup)
+	}
+	response.Navigation = append(response.Navigation, swarmdeploy.Navigation{Label: "История запусков", URL: target})
+	response.Artifacts = []swarmdeploy.Artifact{{Label: "PR #42", URL: "https://github.com/example/repo/pull/42"}}
+	markup := h.buildMarkup(t.Context(), model.Topic{}, response)
+	if markup == nil || len(markup.InlineKeyboard) != 2 || len(markup.InlineKeyboard[0]) != 1 {
+		t.Fatalf("unexpected markup: %#v", markup)
+	}
+	button := markup.InlineKeyboard[0][0]
+	if button.Text != "История запусков" || button.URL != target || button.CallbackData != "" {
+		t.Fatalf("unexpected navigation button: %#v", button)
+	}
+	if markup.InlineKeyboard[1][0].Text != "PR #42" {
+		t.Fatalf("missing artifact button: %#v", markup)
+	}
+}
+
 func TestSplitText(t *testing.T) {
 	t.Parallel()
 	chunks := splitText("one two three four", 8)

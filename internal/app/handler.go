@@ -294,6 +294,13 @@ func (h *updateHandler) buildMarkup(
 			rows = append(rows, []telegram.InlineKeyboardButton{{Text: option.Label, CallbackData: "s:" + id}})
 		}
 	}
+	for _, item := range response.Navigation {
+		label := strings.TrimSpace(item.Label)
+		if label == "" || !validHTTPURL(item.URL) {
+			continue
+		}
+		rows = append(rows, []telegram.InlineKeyboardButton{{Text: label, URL: item.URL}})
+	}
 	for _, artifact := range response.Artifacts {
 		if !validHTTPURL(artifact.URL) {
 			continue
