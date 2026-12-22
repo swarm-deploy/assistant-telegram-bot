@@ -123,9 +123,9 @@ func (h *updateHandler) handleMessage(ctx context.Context, message telegram.Mess
 		h.fail(ctx, span, key, "failed to read topic binding", err)
 		return
 	}
-	prompt, mentioned := stripBotMention(message.Text, message.Entities, h.bot)
-	prompt = strings.TrimSpace(prompt)
 	connected := found && topic.Mode == model.TopicModeConnected
+	prompt, mentioned := stripBotMention(message.Text, message.Entities, h.bot, connected)
+	prompt = strings.TrimSpace(prompt)
 	if !connected && !mentioned && !isReplyToBot(message, h.bot) &&
 		!isReplyToConfiguredBot(message, h.config.replyToBotUsernames) {
 		return

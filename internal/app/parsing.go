@@ -138,7 +138,7 @@ type textRange struct {
 	end   int
 }
 
-func stripBotMention(text string, entities []telegram.MessageEntity, bot telegram.User) (string, bool) {
+func stripBotMention(text string, entities []telegram.MessageEntity, bot telegram.User, leadingOnly bool) (string, bool) {
 	encoded := utf16.Encode([]rune(text))
 	ranges := make([]textRange, 0, len(entities))
 	for _, entity := range entities {
@@ -155,6 +155,14 @@ func stripBotMention(text string, entities []telegram.MessageEntity, bot telegra
 		}
 		if matches {
 			end := entity.Offset + entity.Length
+			if leadingOnly {
+				if strings.TrimSpace(string(utf16.Decode(encoded[:entity.Offset]))) != "" {
+					continue
+				}
+				// Only punctuation attached to the address belongs to it. Keep flags like --force.
+				rest := string(utf16.Decode(encoded[end:]))
+				return strings.TrimSpace(strings.TrimLeft(rest, ",:;—")), true
+			}
 			for end < len(encoded) && isMentionSeparator(encoded[end]) {
 				end++
 			}

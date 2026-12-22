@@ -106,9 +106,52 @@ func TestStripBotMentionUsesTelegramUTF16Offsets(t *testing.T) {
 	text := "🚀 @AssistantBot, проверь api"
 	prompt, mentioned := stripBotMention(text, []telegram.MessageEntity{{
 		Type: "mention", Offset: 3, Length: 13,
-	}}, telegram.User{ID: 99, Username: "assistantbot"})
+	}}, telegram.User{ID: 99, Username: "assistantbot"}, false)
 	if !mentioned || prompt != "🚀 проверь api" {
 		t.Fatalf("stripBotMention() = %q, %v", prompt, mentioned)
+	}
+}
+
+func TestConnectedTopicStripsOnlyLeadingAddress(t *testing.T) {
+	t.Parallel()
+	leading := telegram.MessageEntity{Type: "mention", Offset: 0, Length: 14}
+	for _, test := range []struct {
+		text     string
+		entities []telegram.MessageEntity
+		want     string
+	}{
+		{
+			text:     "Почему @assistant_bot не отвечает?",
+			entities: []telegram.MessageEntity{{Type: "mention", Offset: 7, Length: 14}},
+			want:     "Почему @assistant_bot не отвечает?",
+		},
+		{
+			text:     "@assistant_bot, почему @assistant_bot не отвечает?",
+			entities: []telegram.MessageEntity{leading, {Type: "mention", Offset: 23, Length: 14}},
+			want:     "почему @assistant_bot не отвечает?",
+		},
+		{
+			text:     "@assistant_bot --force что делает этот флаг?",
+			entities: []telegram.MessageEntity{leading},
+			want:     "--force что делает этот флаг?",
+		},
+	} {
+		t.Run(test.text, func(t *testing.T) {
+			repo := newMemoryRepositories()
+			key := model.TopicKey{ChatID: -1001, ThreadID: 42}
+			repo.topics[key] = model.Topic{ChatID: key.ChatID, ThreadID: key.ThreadID, Mode: model.TopicModeConnected}
+			assistant := &fakeAssistant{response: swarmdeploy.Response{Status: "completed", Answer: "ok"}}
+			application := New(Config{AllowedChatIDs: []int64{key.ChatID}, ChatTTL: time.Hour},
+				&fakeTelegram{}, assistant, repo, repo, slog.New(slogx.NopHandler()))
+			application.handler.bot = telegram.User{ID: 99, Username: "assistant_bot"}
+			application.handler.handleMessage(t.Context(), telegram.Message{
+				Chat: telegram.Chat{ID: key.ChatID, IsForum: true}, MessageThreadID: key.ThreadID,
+				From: &telegram.User{ID: 12345}, Text: test.text, Entities: test.entities,
+			})
+			if len(assistant.inputs) != 1 || assistant.inputs[0].Message != test.want || assistant.inputs[0].Title != test.want {
+				t.Fatalf("assistant inputs = %#v, want message and title %q", assistant.inputs, test.want)
+			}
+		})
 	}
 }
 
