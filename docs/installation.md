@@ -1,166 +1,74 @@
-# Installation
+# Install the Telegram bot
 
-The bot is deployed as a regular stack managed by swarm-deploy. Do not run `docker stack deploy` manually: keep the stack and its configuration in the Git repository watched by swarm-deploy, then let reconciliation apply the desired state.
+You need a Docker Swarm cluster managed by swarm-deploy, a Git repository it watches and a running swarm-deploy Assistant.
 
-## Prerequisites
+## Telegram setup
 
-- A Docker Swarm cluster managed by swarm-deploy.
-- The swarm-deploy Assistant enabled and reachable from an internal overlay network.
-- A Git repository already watched by swarm-deploy.
-- A Telegram supergroup with Topics enabled.
+1. Create a bot with [@BotFather](https://t.me/BotFather). Keep its token outside Git.
+2. Disable privacy mode with `/setprivacy` so the bot can read ordinary messages in connected topics and replies to notifications.
+3. Add the bot to a Telegram supergroup with topics enabled.
 
-## 1. Create the Telegram bot
+## Register the stack
 
-1. Create a bot with [@BotFather](https://t.me/BotFather).
-2. Disable privacy mode with `/setprivacy`. Connected topics and configured replies to other bots accept ordinary messages, so mentions alone are not sufficient.
-3. Add the bot to the target supergroup.
-4. Keep the token outside Git; it will be exposed to the service through a Docker Secret.
+Copy [config.example.yaml](../config.example.yaml) to `assistant-telegram-bot/config.yaml` and [deploy/stack.yaml](../deploy/stack.yaml) to `assistant-telegram-bot/deploy/stack.yaml` in your GitOps repository. Pin the image to a release tag or digest.
 
-## 2. Add the bot to the GitOps repository
-
-Copy [`deploy/stack.yaml`](../deploy/stack.yaml) and [`config.example.yaml`](../config.example.yaml) into the repository watched by swarm-deploy. A matching layout is:
-
-```text
-assistant-telegram-bot/
-├── config.yaml
-└── deploy/
-    └── stack.yaml
-```
-
-Adjust `config.yaml`, including `telegram.allowedChatIds` and `swarmDeploy.baseUrl`. Pin the image in `stack.yaml` to the tag or digest allowed by your image policy.
-
-Register the Compose file in the repository's `stacks.yaml`:
+Add the stack to `stacks.yaml` and the shared network to `networks.yaml`.
 
 ```yaml
+# stacks.yaml
 stacks:
   - name: assistant-telegram-bot
     composeFile: assistant-telegram-bot/deploy/stack.yaml
 ```
 
-The bot and swarm-deploy communicate through the external `assistant-backplane` network. Manage it through the same GitOps repository by adding it to `networks.yaml`:
-
 ```yaml
+# networks.yaml
 networks:
   - name: assistant-backplane
     driver: overlay
     internal: true
 ```
 
-Attach the swarm-deploy service to `assistant-backplane` as an external network in its own Compose definition. The bot also uses its stack-local `telegram-egress` network to reach `api.telegram.org` or the configured SOCKS5 proxy.
+Attach the swarm-deploy service to `assistant-backplane` as an external network. The bot uses `telegram-egress` for outbound Telegram requests and needs no published ports.
 
-## 3. Configure the bot
+## Configure the bot
 
-Start from [`config.example.yaml`](../config.example.yaml):
+Edit `config.yaml` before pushing the stack.
 
-```yaml
-telegram:
-  tokenPath: /run/secrets/telegram-bot-token
-  # Optional; the secret contains socks5://[username:password@]host:port.
-  # socks5ProxyPath: /run/secrets/telegram-socks5-proxy
-  allowedChatIds: [-1001234567890]
-  # Optional. Usernames may be written with or without @ and are matched case-insensitively.
-  replyToBotUsernames:
-    - swarm_deploy_notifications_bot
-  pollTimeout: 30s
+- Set `telegram.allowedChatIds` to the numeric IDs of the groups that may use the Assistant. The list must contain at least one ID.
+- Set `swarmDeploy.baseUrl` to the internal swarm-deploy URL, including `web.basePath` if configured. Set `web.origin` in swarm-deploy for navigation buttons that open the Web UI.
+- Keep `assistant.readOnly: true` from the example to disable write actions in new conversations. Existing conversations keep their original permissions. Use `/new` to apply the new mode in a connected topic.
+- Adjust `assistant.chatTTL` if needed. The default is one hour. After that much inactivity, the next message starts a new conversation. The topic stays connected.
 
-swarmDeploy:
-  baseUrl: http://swarm-deploy:8080
-  requestTimeout: 35s
+### Notification replies
 
-assistant:
-  readOnly: true
-  maxWait: 5m
-  chatTTL: 1h
+Set `telegram.replyToBotUsernames` to the usernames of the bots whose notifications should trigger the Assistant when someone replies. Remove the example entry if you don’t use notifications.
 
-storage:
-  path: /var/lib/assistant-telegram-bot/bot.db
-
-log:
-  level: info
-  format: json
-
-# Tracing is disabled when this section is omitted.
-# tracing:
-#   transport: grpc
-#   exporter:
-#     endpoint: $OTEL_EXPORTER_OTLP_ENDPOINT
-```
-
-`swarmDeploy.baseUrl` may include swarm-deploy's configured `web.basePath`. The YAML decoder rejects unknown fields to catch configuration mistakes at startup.
-
-Tracing uses the same configuration shape as swarm-deploy. Add the `tracing` section to enable it; omit the section to disable it. `transport` accepts `http` or `grpc`. Exporter endpoints, header values, and sampler settings support environment-variable expressions such as `$OTEL_EXPORTER_OTLP_ENDPOINT` through `spec.Env`.
-
-### Replies to notifications
-
-Add your notification bot's username to `telegram.replyToBotUsernames`. In any topic of an allowed group, you can then reply to its notifications without mentioning the Assistant.
-
-The bot quotes the notification text or caption with your question. If the notification has an alert or deployment button, the link appears alongside your question in the Web UI.
-
-Links in replies require [swarm-deploy v0.16.16](https://github.com/swarm-deploy/swarm-deploy/releases/tag/v0.16.16) or later. Upgrade swarm-deploy first, then the bot.
+To see alert and deployment links alongside questions in the Web UI, upgrade swarm-deploy to [v0.16.16](https://github.com/swarm-deploy/swarm-deploy/releases/tag/v0.16.16) or later before upgrading the bot.
 
 ### Authentication
 
-If swarm-deploy uses built-in HTTP Basic authentication, configure a service account without putting its password in YAML:
+If swarm-deploy requires authentication, choose one of the two options in [config.example.yaml](../config.example.yaml).
 
-```yaml
-swarmDeploy:
-  baseUrl: http://swarm-deploy:8080
-  basicAuth:
-    username: telegram-bot
-    passwordPath: /run/secrets/swarm-deploy-password
+- **Basic auth** — set `swarmDeploy.basicAuth.username` and mount the service account password as a Docker Secret at `swarmDeploy.basicAuth.passwordPath`. Declare the secret at both the stack and service levels.
+- **Auth proxy** — set `swarmDeploy.authProxy.loginHeader` to the header trusted by swarm-deploy. The bot sends `telegram:<user-id>` for the person who sent the message or clicked a button and `telegram:chat:<chat-id>` for anonymous senders.
+
+Only use the auth proxy header when trusted services control access to the listener. The Assistant shares the Web API listener. The internal network alone does not restrict access to individual endpoints.
+
+### Optional settings
+
+- **SOCKS5** — store the full proxy URL in the `telegram-socks5-proxy` secret. Uncomment both secret entries in the stack and `telegram.socks5ProxyPath` in the config. Only Telegram traffic uses the proxy.
+- **Tracing** — enable the example `tracing` section and set the OTLP endpoint and transport (`http` or `grpc`). Omit the section to disable tracing.
+
+## Deploy and verify
+
+On a manager, create the token secret and label one node for the bot’s local volume. The volume stores topic bindings. Keep the stack at one replica and set `NODE` to the node name.
+
+```sh
+printf '%s' "${TELEGRAM_BOT_TOKEN:?Set the bot token}" | docker secret create telegram-bot-token -
+docker node update --label-add assistant-telegram-bot.data=true "${NODE:?Set NODE to the node name}"
 ```
 
-If swarm-deploy uses trusted auth proxy authentication, configure its login header instead:
+Commit and push the changes. Once swarm-deploy shows the bot running, choose `/connect` from its menu in a dedicated topic. Ask a question without a mention and check that the bot replies in that topic.
 
-```yaml
-swarmDeploy:
-  baseUrl: http://swarm-deploy:8080
-  authProxy:
-    loginHeader: X-Forwarded-User
-```
-
-For every message, the bot sends a stable synthetic login based on the Telegram numeric user ID, for example `telegram:123456789`. Telegram usernames are not used as identities because they are optional and mutable. Inline-button actions are attributed to the user who clicked the button. Messages from an anonymous sender chat fall back to `telegram:chat:<chat-id>`.
-
-The auth proxy header affects authentication and audit attribution. The assistant conversation itself stores only its creator; individual persisted turns do not currently contain author metadata.
-
-Configure either `basicAuth` or `authProxy`, not both. Direct auth proxy header injection is safe only when the swarm-deploy listener is reachable exclusively by trusted services, such as through `assistant-backplane`.
-
-### SOCKS5
-
-To route Telegram Bot API requests through SOCKS5, store the complete proxy URL in a Docker Secret and reference only its mounted path from YAML:
-
-```yaml
-telegram:
-  socks5ProxyPath: /run/secrets/telegram-socks5-proxy
-```
-
-Only Telegram traffic uses this proxy. Requests to swarm-deploy remain on the direct internal connection.
-
-## 4. Prepare cluster-local state
-
-Create the external secret and pin the bot's local SQLite volume to a labelled node:
-
-```bash
-printf '%s' "$TELEGRAM_BOT_TOKEN" | docker secret create telegram-bot-token -
-docker node update --label-add assistant-telegram-bot.data=true <node>
-```
-
-If Telegram traffic must use SOCKS5, create the optional secret as well:
-
-```bash
-printf '%s' "$TELEGRAM_SOCKS5_PROXY_URL" | docker secret create telegram-socks5-proxy -
-```
-
-Then uncomment the secret in `stack.yaml` and set `telegram.socks5ProxyPath` in `config.yaml`.
-
-The example runs one replica because SQLite is stored on a node-local volume. No ports are published.
-
-## 5. Let swarm-deploy reconcile it
-
-Commit and push the stack, configuration, network, and stack registration. swarm-deploy will pull the desired state and deploy the bot through its normal reconciliation pipeline. Follow the deployment and sync status in the swarm-deploy UI.
-
-## 6. Connect a topic
-
-Choose the bot's `/connect` command in the topic that should host the assistant. Telegram sends it as `/connect@<bot_username>`. In any other topic, mention the bot by username when a response is needed.
-
-If the group ID is unknown, send `/connect@<bot_username>` once and inspect the service log entry `rejected /connect from a Telegram chat outside the allowlist`. Add the logged `telegram.chat.id` to `telegram.allowedChatIds`, then commit and push the configuration update.
+**Missing group ID?** Send `/connect@your_bot` from the unlisted group. Find `telegram.chat.id` in the bot’s `rejected /connect` log entry, add it to `telegram.allowedChatIds` and push the update. Then [connect the topic](../README.md#commands) again.
