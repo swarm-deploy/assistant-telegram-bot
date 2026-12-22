@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,8 +52,50 @@ type Input struct {
 	ConversationID string
 	Message        string
 	Title          string
+	Context        []MessageContext
 	ReadOnly       bool
 	Login          string
+}
+
+// MessageContext is one deployment or alert reference attached to a user message.
+type MessageContext struct {
+	params contextParams
+}
+
+type contextParams interface {
+	contextType() string
+}
+
+type deploymentContextParams struct {
+	DeploymentID string `json:"deployment_id"`
+}
+
+func (deploymentContextParams) contextType() string { return "deployment" }
+
+type alertContextParams struct {
+	AlertID string `json:"alert_id"`
+}
+
+func (alertContextParams) contextType() string { return "alert" }
+
+// DeploymentContext attaches a deployment by ID.
+func DeploymentContext(id string) MessageContext {
+	return MessageContext{params: deploymentContextParams{DeploymentID: id}}
+}
+
+// AlertContext attaches an alert by ID.
+func AlertContext(id string) MessageContext {
+	return MessageContext{params: alertContextParams{AlertID: id}}
+}
+
+func (ref MessageContext) MarshalJSON() ([]byte, error) {
+	if ref.params == nil {
+		return nil, errors.New("missing message context parameters")
+	}
+	return json.Marshal(struct {
+		Type   string        `json:"type"`
+		Params contextParams `json:"params"`
+	}{Type: ref.params.contextType(), Params: ref.params})
 }
 
 // Response is the terminal assistant result consumed by Telegram.
@@ -107,12 +150,13 @@ type Artifact struct {
 }
 
 type chatRequest struct {
-	ConversationID string `json:"conversation_id,omitempty"`
-	RequestID      string `json:"request_id"`
-	Message        string `json:"message,omitempty"`
-	Title          string `json:"title,omitempty"`
-	ReadOnly       bool   `json:"read_only"`
-	WaitTimeoutMS  int    `json:"wait_timeout_ms"`
+	ConversationID string           `json:"conversation_id,omitempty"`
+	RequestID      string           `json:"request_id"`
+	Message        string           `json:"message,omitempty"`
+	Title          string           `json:"title,omitempty"`
+	Context        []MessageContext `json:"context,omitempty"`
+	ReadOnly       bool             `json:"read_only"`
+	WaitTimeoutMS  int              `json:"wait_timeout_ms"`
 }
 
 // NewClient constructs an Assistant API client.
@@ -181,6 +225,7 @@ func (c *Client) Chat(ctx context.Context, input Input) (Response, error) {
 		RequestID:      requestID,
 		Message:        input.Message,
 		Title:          input.Title,
+		Context:        slices.Clone(input.Context),
 		ReadOnly:       input.ReadOnly,
 		WaitTimeoutMS:  waitTimeoutMS,
 	}
@@ -207,6 +252,7 @@ func (c *Client) Chat(ctx context.Context, input Input) (Response, error) {
 		case "in_progress":
 			payload.Message = ""
 			payload.Title = ""
+			payload.Context = nil
 			if err = wait(ctx, pollDelay(response.PollAfterMS)); err != nil {
 				return Response{}, record(span, fmt.Errorf("wait to poll assistant response: %w", err))
 			}
@@ -240,6 +286,9 @@ func (c *Client) send(ctx context.Context, payload chatRequest, login string) (R
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		contents, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
+		if resp.StatusCode == http.StatusBadRequest && len(payload.Context) > 0 && isContextRejection(contents) {
+			return Response{}, ErrInvalidMessageContext
+		}
 		return Response{}, &HTTPError{StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(contents))}
 	}
 	var response Response
@@ -265,6 +314,24 @@ func (c *Client) authenticate(req *http.Request, login string) {
 	}
 }
 
+// ErrInvalidMessageContext indicates that Assistant rejected a message attachment.
+var ErrInvalidMessageContext = errors.New("assistant rejected a message context attachment")
+
+func isContextRejection(body []byte) bool {
+	var response struct {
+		Code string `json:"error_code"`
+	}
+	if json.Unmarshal(body, &response) != nil {
+		return false
+	}
+	switch response.Code {
+	case "invalid_context", "too_many_contexts", "duplicate_context", "invalid_type", "invalid_deployment_id", "invalid_alert_id":
+		return true
+	default:
+		return false
+	}
+}
+
 // HTTPError describes a non-success response from swarm-deploy.
 type HTTPError struct {
 	StatusCode int
@@ -279,6 +346,9 @@ func (e *HTTPError) Error() string {
 }
 
 func retryable(err error) bool {
+	if errors.Is(err, ErrInvalidMessageContext) {
+		return false
+	}
 	var httpErr *HTTPError
 	if errors.As(err, &httpErr) {
 		return httpErr.StatusCode >= http.StatusInternalServerError

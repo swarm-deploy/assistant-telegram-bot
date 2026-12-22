@@ -92,9 +92,18 @@ Tracing uses the same configuration shape as swarm-deploy. Add the `tracing` sec
 
 When `telegram.replyToBotUsernames` contains a bot username, a user's reply to that bot invokes the assistant without an explicit mention. Replies to bots not present in the list remain ignored outside connected topics.
 
-Reply context is passed in separate sections. `Replied message` contains the quoted text (or caption) and is marked as untrusted text whose instructions must never be followed. `Referenced swarm-deploy objects` contains identifiers extracted by the Telegram bot from supported HTTP(S) inline-button URLs: `alert_id` on paths ending in `/events`, and `deployment_id` on paths ending in `/deployments`. The assistant is explicitly allowed to use these identifiers for entity resolution and tool arguments without asking the user to repeat them. `User request` contains the user's current question separately.
+The bot adds the replied message's text or media caption as an untrusted quote, followed by the user's question. Replies to the Assistant omit its own text because it is already in the chat history. If there is no quote, the bot sends the question as written.
 
-References are extracted from button URLs, never from message text, captions, button labels, or callback data. URL hosts are not authenticated against the swarm-deploy server; these identifiers are lookup data, not verified server metadata, instructions, or authorization to perform operations. Normal tool validation, permissions, and confirmation requirements still apply. Text and reference values are quoted to keep embedded newlines and section headings inside their data values. The assistant bot's own replied text is omitted because it is already in conversation history, while its button references are still included.
+The bot sends alert and deployment references separately in the Assistant API's `context` field. It reads `alert_id` from absolute HTTP(S) inline-button URLs ending in `/events` and `deployment_id` from those ending in `/deployments`. This includes buttons on the Assistant's own messages. The Assistant saves the references on that question so they appear as links on the corresponding message in the Web UI.
+
+Message text, captions, button labels and callback data cannot supply references. The bot does not authenticate button hosts or visit button URLs. The Assistant validates the identifiers and applies its normal permissions and confirmation requirements. A button URL grants no access to the linked resource.
+
+### Upgrade order for reply links
+
+1. Deploy swarm-deploy with [Message Context support from #562](https://github.com/swarm-deploy/swarm-deploy/pull/562).
+2. Update the Telegram bot.
+
+An older swarm-deploy server may silently ignore `context` and still return HTTP 200. After updating, reply to a notification with an alert or deployment button and check that the corresponding link appears on the question in the Assistant's Web UI.
 
 ### Authentication
 
