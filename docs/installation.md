@@ -90,20 +90,13 @@ log:
 
 Tracing uses the same configuration shape as swarm-deploy. Add the `tracing` section to enable it; omit the section to disable it. `transport` accepts `http` or `grpc`. Exporter endpoints, header values, and sampler settings support environment-variable expressions such as `$OTEL_EXPORTER_OTLP_ENDPOINT` through `spec.Env`.
 
-When `telegram.replyToBotUsernames` contains a bot username, a user's reply to that bot invokes the assistant without an explicit mention. Replies to bots not present in the list remain ignored outside connected topics.
+### Replies to notifications
 
-The bot adds the replied message's text or media caption as an untrusted quote, followed by the user's question. Replies to the Assistant omit its own text because it is already in the chat history. If there is no quote, the bot sends the question as written.
+Add your notification bot's username to `telegram.replyToBotUsernames`. In any topic of an allowed group, you can then reply to its notifications without mentioning the Assistant.
 
-The bot sends alert and deployment references separately in the Assistant API's `context` field. It reads `alert_id` from absolute HTTP(S) inline-button URLs ending in `/events` and `deployment_id` from those ending in `/deployments`. This includes buttons on the Assistant's own messages. The Assistant saves the references on that question so they appear as links on the corresponding message in the Web UI.
+The bot quotes the notification text or caption with your question. If the notification has an alert or deployment button, the link appears alongside your question in the Web UI.
 
-Message text, captions, button labels and callback data cannot supply references. The bot does not authenticate button hosts or visit button URLs. The Assistant validates the identifiers and applies its normal permissions and confirmation requirements. A button URL grants no access to the linked resource.
-
-### Upgrade order for reply links
-
-1. Deploy swarm-deploy with [Message Context support from #562](https://github.com/swarm-deploy/swarm-deploy/pull/562).
-2. Update the Telegram bot.
-
-An older swarm-deploy server may silently ignore `context` and still return HTTP 200. After updating, reply to a notification with an alert or deployment button and check that the corresponding link appears on the question in the Assistant's Web UI.
+Links in replies require [swarm-deploy v0.16.16](https://github.com/swarm-deploy/swarm-deploy/releases/tag/v0.16.16) or later. Upgrade swarm-deploy first, then the bot.
 
 ### Authentication
 

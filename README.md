@@ -32,7 +32,7 @@ The bot runs as a separate Go service. It owns only the Telegram integration, to
 - Every subsequent text message in a connected topic is sent to its active swarm-deploy conversation.
 - New assistant chats use the first user question as the title.
 - In other topics of an allowed group, mentioning the bot starts or continues an independent mention-only conversation. Replies to the bot continue that conversation without another mention. A reply to a bot listed in `telegram.replyToBotUsernames` also invokes the assistant without a mention; unrelated messages and replies to other bots remain ignored.
-- When a Telegram reply quotes an external message, the Assistant receives its text or media caption as a quote. Alert and deployment buttons supply separate references that appear on the question in the Assistant Web UI. See the [installation guide for the upgrade order](docs/installation.md#upgrade-order-for-reply-links).
+- Reply to a notification with a question like “Why did this deployment fail?” If the notification has an alert or deployment button, the Assistant links that alert or deployment to your question in the Web UI.
 - A later addressed `/connect` promotes a mention-only topic without losing its active conversation.
 - `/new` starts a new conversation for the next message. Previous conversations remain available in swarm-deploy history.
 - `/resume` shows up to 10 recent conversations and resumes the selected one in the current topic.
