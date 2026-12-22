@@ -28,7 +28,8 @@ func TestClientChatPollsToCompletion(t *testing.T) {
 			_, _ = writer.Write([]byte(`{"status":"in_progress","request_id":"request-1","conversation_id":"conversation-1","poll_after_ms":1}`))
 			return
 		}
-		_, _ = writer.Write([]byte(`{"status":"completed","request_id":"request-1","conversation_id":"conversation-1","answer":"done"}`))
+		_, _ = writer.Write([]byte(`{"status":"completed","request_id":"request-1","conversation_id":"conversation-1","answer":"done",
+   "navigation":[{"type":"cron_history","label":"История запусков","url":"https://swarm.example/swarm/realtime?cronHistory=1&cronRun=run-1","run_id":"run-1"}]}`))
 	}))
 	defer server.Close()
 
@@ -36,7 +37,7 @@ func TestClientChatPollsToCompletion(t *testing.T) {
 		AuthProxyLoginHeader: "X-Forwarded-User",
 	})
 	response, err := client.Chat(context.Background(), Input{
-		Message: "hello", ReadOnly: true, Login: "telegram:42",
+		Message: "hello with reply context", Title: "hello", ReadOnly: true, Login: "telegram:42",
 	})
 	if err != nil {
 		t.Fatalf("Chat() error = %v", err)
@@ -44,14 +45,18 @@ func TestClientChatPollsToCompletion(t *testing.T) {
 	if response.Answer != "done" || response.ConversationID != "conversation-1" {
 		t.Fatalf("Chat() = %#v", response)
 	}
+	if len(response.Navigation) != 1 || response.Navigation[0].Label != "История запусков" ||
+		response.Navigation[0].URL != "https://swarm.example/swarm/realtime?cronHistory=1&cronRun=run-1" {
+		t.Fatalf("navigation = %#v", response.Navigation)
+	}
 	first := <-requests
 	second := <-requests
 	firstLogin := <-logins
 	secondLogin := <-logins
-	if first.RequestID == "" || first.Message != "hello" || !first.ReadOnly {
+	if first.RequestID == "" || first.Message != "hello with reply context" || first.Title != "hello" || !first.ReadOnly {
 		t.Fatalf("first request = %#v", first)
 	}
-	if second.RequestID != "request-1" || second.ConversationID != "conversation-1" || second.Message != "" {
+	if second.RequestID != "request-1" || second.ConversationID != "conversation-1" || second.Message != "" || second.Title != "" {
 		t.Fatalf("second request = %#v", second)
 	}
 	if firstLogin != "telegram:42" || secondLogin != "telegram:42" {

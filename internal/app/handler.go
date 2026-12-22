@@ -126,7 +126,8 @@ func (h *updateHandler) handleMessage(ctx context.Context, message telegram.Mess
 		h.processPrompt(
 			ctx,
 			topic,
-			withReplyContext(text, message.ReplyToMessage, h.bot),
+			text,
+			message.ReplyToMessage,
 			telegramLogin(message.From, message.SenderChat, message.Chat.ID),
 			message.MessageID,
 		)
@@ -152,7 +153,8 @@ func (h *updateHandler) handleMessage(ctx context.Context, message telegram.Mess
 	h.processPrompt(
 		ctx,
 		topic,
-		withReplyContext(prompt, message.ReplyToMessage, h.bot),
+		prompt,
+		message.ReplyToMessage,
 		telegramLogin(message.From, message.SenderChat, message.Chat.ID),
 		message.MessageID,
 	)
@@ -162,6 +164,7 @@ func (h *updateHandler) processPrompt(
 	ctx context.Context,
 	topic model.Topic,
 	prompt string,
+	reply *telegram.Message,
 	login string,
 	replyToMessageID int64,
 ) {
@@ -181,10 +184,16 @@ func (h *updateHandler) processPrompt(
 		topic.ConversationID = ""
 	}
 
+	title := ""
+	if topic.ConversationID == "" {
+		title = initialChatTitle(prompt)
+	}
+
 	stopTyping := h.sender.startTyping(ctx, key)
 	response, err := h.assistant.Chat(ctx, swarmdeploy.Input{
 		ConversationID: topic.ConversationID,
-		Message:        prompt,
+		Message:        withReplyContext(prompt, reply, h.bot),
+		Title:          title,
 		ReadOnly:       h.config.readOnly,
 		Login:          login,
 	})
@@ -252,7 +261,7 @@ func (h *updateHandler) handleCallback(ctx context.Context, callback telegram.Ca
 	if err = h.telegram.AnswerCallbackQuery(ctx, callback.ID, "Selected"); err != nil {
 		h.logger.WarnContext(ctx, "failed to acknowledge Telegram callback", slogx.Error(err))
 	}
-	h.processPrompt(ctx, topic, selection.Value, telegramLogin(&callback.From, nil, key.ChatID), 0)
+	h.processPrompt(ctx, topic, selection.Value, nil, telegramLogin(&callback.From, nil, key.ChatID), 0)
 }
 
 func (h *updateHandler) buildMarkup(
@@ -284,6 +293,13 @@ func (h *updateHandler) buildMarkup(
 			}
 			rows = append(rows, []telegram.InlineKeyboardButton{{Text: option.Label, CallbackData: "s:" + id}})
 		}
+	}
+	for _, item := range response.Navigation {
+		label := strings.TrimSpace(item.Label)
+		if label == "" || !validHTTPURL(item.URL) {
+			continue
+		}
+		rows = append(rows, []telegram.InlineKeyboardButton{{Text: label, URL: item.URL}})
 	}
 	for _, artifact := range response.Artifacts {
 		if !validHTTPURL(artifact.URL) {

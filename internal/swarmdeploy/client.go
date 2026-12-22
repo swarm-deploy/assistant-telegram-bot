@@ -50,21 +50,23 @@ type Authentication struct {
 type Input struct {
 	ConversationID string
 	Message        string
+	Title          string
 	ReadOnly       bool
 	Login          string
 }
 
 // Response is the terminal assistant result consumed by Telegram.
 type Response struct {
-	Status         string     `json:"status"`
-	RequestID      string     `json:"request_id"`
-	ConversationID string     `json:"conversation_id"`
-	Answer         string     `json:"answer"`
-	ErrorMessage   string     `json:"error_message"`
-	PollAfterMS    int        `json:"poll_after_ms"`
-	Activity       []string   `json:"activity"`
-	Selection      *Selection `json:"selection"`
-	Artifacts      []Artifact `json:"artifacts"`
+	Status         string       `json:"status"`
+	RequestID      string       `json:"request_id"`
+	ConversationID string       `json:"conversation_id"`
+	Answer         string       `json:"answer"`
+	ErrorMessage   string       `json:"error_message"`
+	PollAfterMS    int          `json:"poll_after_ms"`
+	Activity       []string     `json:"activity"`
+	Selection      *Selection   `json:"selection"`
+	Navigation     []Navigation `json:"navigation"`
+	Artifacts      []Artifact   `json:"artifacts"`
 }
 
 // ChatSummary describes one persisted assistant chat available for resuming.
@@ -91,6 +93,12 @@ type SelectionOption struct {
 	Value       string `json:"value"`
 }
 
+// Navigation is a localized link to the swarm-deploy UI.
+type Navigation struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+}
+
 // Artifact is a durable output produced by an assistant operation.
 type Artifact struct {
 	Type  string `json:"type"`
@@ -102,6 +110,7 @@ type chatRequest struct {
 	ConversationID string `json:"conversation_id,omitempty"`
 	RequestID      string `json:"request_id"`
 	Message        string `json:"message,omitempty"`
+	Title          string `json:"title,omitempty"`
 	ReadOnly       bool   `json:"read_only"`
 	WaitTimeoutMS  int    `json:"wait_timeout_ms"`
 }
@@ -171,6 +180,7 @@ func (c *Client) Chat(ctx context.Context, input Input) (Response, error) {
 		ConversationID: input.ConversationID,
 		RequestID:      requestID,
 		Message:        input.Message,
+		Title:          input.Title,
 		ReadOnly:       input.ReadOnly,
 		WaitTimeoutMS:  waitTimeoutMS,
 	}
@@ -196,6 +206,7 @@ func (c *Client) Chat(ctx context.Context, input Input) (Response, error) {
 		switch response.Status {
 		case "in_progress":
 			payload.Message = ""
+			payload.Title = ""
 			if err = wait(ctx, pollDelay(response.PollAfterMS)); err != nil {
 				return Response{}, record(span, fmt.Errorf("wait to poll assistant response: %w", err))
 			}
