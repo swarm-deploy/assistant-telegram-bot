@@ -2,7 +2,7 @@ version: "3.9"
 
 services:
   assistant-telegram-bot:
-    image: ghcr.io/swarm-deploy/assistant-telegram-bot:latest
+    image: swarmdeployorg/assistant-telegram-bot:0.1.2
     command: ["-config", "/etc/assistant-telegram-bot/config.yaml"]
     environment:
       SWARM_STACK_NAME: assistant-telegram-bot
