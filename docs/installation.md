@@ -90,7 +90,13 @@ log:
 
 Tracing uses the same configuration shape as swarm-deploy. Add the `tracing` section to enable it; omit the section to disable it. `transport` accepts `http` or `grpc`. Exporter endpoints, header values, and sampler settings support environment-variable expressions such as `$OTEL_EXPORTER_OTLP_ENDPOINT` through `spec.Env`.
 
-When `telegram.replyToBotUsernames` contains a bot username, a user's reply to that bot invokes the assistant without an explicit mention. The replied message text, caption, and supported swarm-deploy links from its inline buttons are passed as untrusted context. Replies to bots not present in the list remain ignored outside connected topics.
+### Replies to notifications
+
+Add your notification bot's username to `telegram.replyToBotUsernames`. In any topic of an allowed group, you can then reply to its notifications without mentioning the Assistant.
+
+The bot quotes the notification text or caption with your question. If the notification has an alert or deployment button, the link appears alongside your question in the Web UI.
+
+Links in replies require [swarm-deploy v0.16.16](https://github.com/swarm-deploy/swarm-deploy/releases/tag/v0.16.16) or later. Upgrade swarm-deploy first, then the bot.
 
 ### Authentication
 

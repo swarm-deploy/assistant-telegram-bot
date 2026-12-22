@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -122,20 +123,10 @@ func (h *updateHandler) handleMessage(ctx context.Context, message telegram.Mess
 		h.fail(ctx, span, key, "failed to read topic binding", err)
 		return
 	}
-	if found && topic.Mode == model.TopicModeConnected {
-		h.processPrompt(
-			ctx,
-			topic,
-			text,
-			message.ReplyToMessage,
-			telegramLogin(message.From, message.SenderChat, message.Chat.ID),
-			message.MessageID,
-		)
-		return
-	}
-
-	prompt, mentioned := stripBotMention(text, message.Entities, h.bot)
-	if !mentioned && !isReplyToBot(message, h.bot) &&
+	connected := found && topic.Mode == model.TopicModeConnected
+	prompt, mentioned := stripBotMention(message.Text, message.Entities, h.bot, connected)
+	prompt = strings.TrimSpace(prompt)
+	if !connected && !mentioned && !isReplyToBot(message, h.bot) &&
 		!isReplyToConfiguredBot(message, h.config.replyToBotUsernames) {
 		return
 	}
@@ -189,15 +180,22 @@ func (h *updateHandler) processPrompt(
 		title = initialChatTitle(prompt)
 	}
 
+	message, references := withReplyContext(prompt, reply, h.bot)
 	stopTyping := h.sender.startTyping(ctx, key)
 	response, err := h.assistant.Chat(ctx, swarmdeploy.Input{
 		ConversationID: topic.ConversationID,
-		Message:        withReplyContext(prompt, reply, h.bot),
+		Message:        message,
+		Context:        references,
 		Title:          title,
 		ReadOnly:       h.config.readOnly,
 		Login:          login,
 	})
 	stopTyping()
+	if errors.Is(err, swarmdeploy.ErrInvalidMessageContext) {
+		span.SetStatus(codes.Error, "invalid message context")
+		h.sender.reply(ctx, key, "The swarm-deploy assistant could not use the attached deployment or alert link.", nil, replyToMessageID)
+		return
+	}
 	if err != nil {
 		h.fail(ctx, span, key, "assistant request failed", err)
 		h.sender.reply(ctx, key, "The swarm-deploy assistant is temporarily unavailable.", nil, replyToMessageID)
