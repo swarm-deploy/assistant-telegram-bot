@@ -19,6 +19,7 @@ In any allowed group, mention the bot in a topic or reply to its answer. For a d
 | Command | What it does |
 | --- | --- |
 | `/connect@your_bot` | Send every text message in this topic to the Assistant. |
+| `/stop` | Stop your current reply in this topic. Confirmed operations already in progress continue. |
 | `/new` | Start a fresh conversation with your next message. |
 | `/resume` | Pick a recent conversation to continue here. |
 | `/disconnect` | Stop forwarding every message. Mentions still work. |

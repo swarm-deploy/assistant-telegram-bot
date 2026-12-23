@@ -833,6 +833,10 @@ func (f *fakeAssistant) ListChats(_ context.Context, login string) ([]swarmdeplo
 	return f.chats, nil
 }
 
+func (f *fakeAssistant) Cancel(context.Context, string, string, string) error {
+	panic("unexpected cancellation")
+}
+
 func (f *fakeAssistant) Chat(_ context.Context, input swarmdeploy.Input) (swarmdeploy.Response, error) {
 	f.inputs = append(f.inputs, input)
 	return f.response, nil
@@ -915,3 +919,120 @@ func (r *memoryRepositories) Consume(_ context.Context, id string) (model.Select
 }
 
 func (r *memoryRepositories) Prune(context.Context) error { return nil }
+
+func TestStopBypassesTopicQueue(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		mode    model.TopicMode
+		early   bool
+		command string
+	}{
+		{"before first response", model.TopicModeConnected, true, "/stop"},
+		{"while long polling", model.TopicModeMentionsOnly, false, "/stop@Assistant_Bot"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			started, polling, release, stopped := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{}, 2)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "POST" || r.Header.Get("X-User") != "telegram:42" {
+					t.Errorf("wrong method or login: %s %s", r.Method, r.Header.Get("X-User"))
+				}
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+					return
+				}
+				switch r.URL.Path {
+				case "/api/v1/assistant/chat":
+					if body["message"] != nil {
+						if body["wait_timeout_ms"] != float64(1) {
+							t.Errorf("first request waits for the full reply: %v", body)
+						}
+						close(started)
+						select {
+						case <-release:
+						case <-ctx.Done():
+							return
+						}
+						_, _ = w.Write([]byte(`{"status":"in_progress","request_id":"r","conversation_id":"c","cancellable":true,"poll_after_ms":1}`))
+						return
+					}
+					close(polling)
+					select {
+					case <-stopped:
+					case <-ctx.Done():
+						return
+					}
+					_, _ = w.Write([]byte(`{"status":"cancelled","request_id":"r","conversation_id":"c"}`))
+				case "/api/v1/assistant/chats/c/cancel":
+					if len(body) != 1 || body["request_id"] != "r" {
+						t.Errorf("wrong cancellation: %v", body)
+					}
+					w.WriteHeader(http.StatusNoContent)
+					stopped <- struct{}{}
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			defer cancel()
+			client := swarmdeploy.NewClient(server.URL, server.Client(), 4*time.Second, swarmdeploy.Authentication{AuthProxyLoginHeader: "X-User"})
+			repo := newMemoryRepositories()
+			key := model.TopicKey{ChatID: -1001, ThreadID: 42}
+			repo.topics[key] = model.Topic{ChatID: key.ChatID, ThreadID: key.ThreadID, Mode: tc.mode}
+			tg := &fakeTelegram{}
+			a := New(Config{AllowedChatIDs: []int64{key.ChatID}, ChatTTL: time.Hour}, tg, client, repo, repo, slog.New(slogx.NopHandler()))
+			a.handler.bot = telegram.User{ID: 99, Username: "assistant_bot"}
+			send := func(user, thread int64, text string) {
+				a.dispatch(ctx, telegram.Update{Message: &telegram.Message{
+					Chat: telegram.Chat{ID: key.ChatID, IsForum: true}, MessageThreadID: thread, From: &telegram.User{ID: user}, Text: text,
+					Entities: []telegram.MessageEntity{{Type: "mention", Offset: 0, Length: 14}},
+				}})
+			}
+			send(42, 42, "@assistant_bot Check logs")
+			select {
+			case <-started:
+			case <-ctx.Done():
+				t.Fatal("request did not start")
+			}
+			send(88, 42, "/stop@assistant_bot")
+			send(42, 41, "/stop@assistant_bot")
+			send(42, 42, "/stop@other_bot")
+			if tc.mode == model.TopicModeMentionsOnly {
+				send(42, 42, "/stop")
+			}
+			a.handler.activeMu.Lock()
+			requested := a.handler.active[key].requested
+			a.handler.activeMu.Unlock()
+			if requested {
+				t.Fatal("stop accepted from wrong user, bot or topic")
+			}
+			if !tc.early {
+				close(release)
+				select {
+				case <-polling:
+				case <-ctx.Done():
+					t.Fatal("poll did not start")
+				}
+			}
+			send(42, 42, tc.command)
+			send(42, 42, tc.command)
+			if tc.early {
+				close(release)
+			}
+			finished := make(chan struct{})
+			a.dispatcher.enqueue(ctx, key, func(context.Context) { close(finished) })
+			select {
+			case <-finished:
+			case <-ctx.Done():
+				t.Fatal("stop blocked behind prompt")
+			}
+			tg.mu.Lock()
+			defer tg.mu.Unlock()
+			if !slices.Equal(tg.messages, []string{"Generation stopped."}) || repo.topics[key].ConversationID != "c" || len(stopped) != 0 {
+				t.Fatalf("unexpected result: %v, topic %v", tg.messages, repo.topics[key])
+			}
+		})
+	}
+}

@@ -23,7 +23,7 @@ func Parse(text string) (Command, bool) {
 	word, target, _ := strings.Cut(word, "@")
 	command := Command{Target: NormalizeUsername(target)}
 	switch strings.ToLower(word) {
-	case "connect", "new", "resume", "disconnect", "help", "start":
+	case "stop", "connect", "new", "resume", "disconnect", "help", "start":
 		command.Name = strings.ToLower(word)
 	default:
 		// Keep unknown slash commands classified as commands so they are not
