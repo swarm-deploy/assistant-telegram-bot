@@ -37,6 +37,8 @@ type Telegram interface {
 
 // Assistant describes the swarm-deploy Assistant API operation used by the application.
 type Assistant interface {
+	// Cancel requests cancellation of one active assistant reply.
+	Cancel(ctx context.Context, conversationID, requestID, login string) error
 	Chat(ctx context.Context, input swarmdeploy.Input) (swarmdeploy.Response, error)
 	ListChats(ctx context.Context, login string) ([]swarmdeploy.ChatSummary, error)
 }
@@ -140,6 +142,13 @@ func (a *App) dispatch(ctx context.Context, update telegram.Update) {
 		}
 		key, ok := messageTopicKey(message)
 		if !ok {
+			return
+		}
+		// A stop must reach the current request while the topic worker is busy polling it.
+		if command, ok := commands.Parse(message.Text); ok && command.Name == "stop" {
+			if command.Target == "" || command.Target == commands.NormalizeUsername(a.handler.bot.Username) {
+				a.handler.stopPrompt(ctx, key, message, command.Target != "")
+			}
 			return
 		}
 		if !a.dispatcher.enqueue(ctx, key, func(jobCtx context.Context) { a.handler.handleMessage(jobCtx, message) }) {

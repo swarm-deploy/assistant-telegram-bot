@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -49,6 +50,8 @@ type Authentication struct {
 
 // Input starts or continues one assistant conversation.
 type Input struct {
+	// OnProgress optionally receives accepted request IDs while polling continues.
+	OnProgress     func(Response)
 	ConversationID string
 	Message        string
 	Title          string
@@ -98,8 +101,10 @@ func (ref MessageContext) MarshalJSON() ([]byte, error) {
 	}{Type: ref.params.contextType(), Params: ref.params})
 }
 
-// Response is the terminal assistant result consumed by Telegram.
+// Response is a progress update or terminal assistant result.
 type Response struct {
+	// Cancellable is true while the server accepts stop requests.
+	Cancellable    bool         `json:"cancellable"`
 	Status         string       `json:"status"`
 	RequestID      string       `json:"request_id"`
 	ConversationID string       `json:"conversation_id"`
@@ -230,6 +235,10 @@ func (c *Client) Chat(ctx context.Context, input Input) (Response, error) {
 		WaitTimeoutMS:  waitTimeoutMS,
 	}
 
+	if input.OnProgress != nil {
+		// Obtain the server-assigned conversation ID before the first long poll.
+		payload.WaitTimeoutMS = 1
+	}
 	for {
 		response, requestErr := c.send(ctx, payload, input.Login)
 		if requestErr != nil {
@@ -250,15 +259,19 @@ func (c *Client) Chat(ctx context.Context, input Input) (Response, error) {
 		}
 		switch response.Status {
 		case "in_progress":
+			if input.OnProgress != nil {
+				input.OnProgress(response)
+			}
+			payload.WaitTimeoutMS = waitTimeoutMS
 			payload.Message = ""
 			payload.Title = ""
 			payload.Context = nil
 			if err = wait(ctx, pollDelay(response.PollAfterMS)); err != nil {
 				return Response{}, record(span, fmt.Errorf("wait to poll assistant response: %w", err))
 			}
-		case "completed", "failed", "rejected", "disabled":
+		case "completed", "failed", "rejected", "disabled", "cancelled":
 			span.SetAttributes(attribute.String("assistant.status", response.Status))
-			if response.Status != "completed" {
+			if response.Status != "completed" && response.Status != "cancelled" {
 				span.SetStatus(codes.Error, response.Status)
 			}
 			return response, nil
@@ -266,6 +279,39 @@ func (c *Client) Chat(ctx context.Context, input Input) (Response, error) {
 			return Response{}, record(span, fmt.Errorf("unexpected assistant status %q", response.Status))
 		}
 	}
+}
+
+// ErrNotCancellable means the server has already begun committing the result.
+var ErrNotCancellable = errors.New("assistant reply can no longer be stopped")
+
+// Cancel requests a stop for one reply. The original poll delivers its final status.
+func (c *Client) Cancel(ctx context.Context, conversationID, requestID, login string) error {
+	if err := c.requireLogin(login); err != nil {
+		return err
+	}
+	body, err := json.Marshal(map[string]string{"request_id": requestID})
+	if err != nil {
+		return err
+	}
+	endpoint := c.chatsEndpoint + "/" + url.PathEscape(conversationID) + "/cancel"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	c.authenticate(req, login)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusConflict {
+		return ErrNotCancellable
+	}
+	if resp.StatusCode != http.StatusNoContent {
+		return &HTTPError{StatusCode: resp.StatusCode}
+	}
+	return nil
 }
 
 func (c *Client) send(ctx context.Context, payload chatRequest, login string) (Response, error) {

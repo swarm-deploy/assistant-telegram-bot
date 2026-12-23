@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cappuccinotm/slogx"
@@ -32,6 +33,8 @@ type handlerConfig struct {
 }
 
 type updateHandler struct {
+	activeMu   sync.Mutex
+	active     map[model.TopicKey]*activePrompt
 	config     handlerConfig
 	telegram   telegramActions
 	assistant  Assistant
@@ -54,6 +57,7 @@ func newUpdateHandler(
 ) *updateHandler {
 	sender := newMessageSender(telegramClient, logger)
 	handler := &updateHandler{
+		active:     make(map[model.TopicKey]*activePrompt),
 		config:     cfg,
 		telegram:   telegramClient,
 		assistant:  assistantClient,
@@ -182,7 +186,17 @@ func (h *updateHandler) processPrompt(
 
 	message, references := withReplyContext(prompt, reply, h.bot)
 	stopTyping := h.sender.startTyping(ctx, key)
+	active := &activePrompt{login: login, connected: topic.Mode == model.TopicModeConnected}
+	h.activeMu.Lock()
+	h.active[key] = active
+	h.activeMu.Unlock()
 	response, err := h.assistant.Chat(ctx, swarmdeploy.Input{
+		OnProgress: func(progress swarmdeploy.Response) {
+			h.activeMu.Lock()
+			active.progress = progress
+			h.tryStop(ctx, key, active)
+			h.activeMu.Unlock()
+		},
 		ConversationID: topic.ConversationID,
 		Message:        message,
 		Context:        references,
@@ -190,6 +204,9 @@ func (h *updateHandler) processPrompt(
 		ReadOnly:       h.config.readOnly,
 		Login:          login,
 	})
+	h.activeMu.Lock()
+	delete(h.active, key)
+	h.activeMu.Unlock()
 	stopTyping()
 	if errors.Is(err, swarmdeploy.ErrInvalidMessageContext) {
 		span.SetStatus(codes.Error, "invalid message context")
@@ -208,6 +225,10 @@ func (h *updateHandler) processPrompt(
 			return
 		}
 		topic.ConversationID = response.ConversationID
+	}
+	if response.Status == "cancelled" {
+		h.sender.reply(ctx, key, "Generation stopped.", nil, replyToMessageID)
+		return
 	}
 	if response.Status != "completed" {
 		message := strings.TrimSpace(response.ErrorMessage)
