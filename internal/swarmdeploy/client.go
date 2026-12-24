@@ -111,7 +111,6 @@ type Response struct {
 	Answer         string       `json:"answer"`
 	ErrorMessage   string       `json:"error_message"`
 	PollAfterMS    int          `json:"poll_after_ms"`
-	Activity       []string     `json:"activity"`
 	Selection      *Selection   `json:"selection"`
 	Navigation     []Navigation `json:"navigation"`
 	Artifacts      []Artifact   `json:"artifacts"`
